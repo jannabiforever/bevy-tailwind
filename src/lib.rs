@@ -40,6 +40,10 @@
 //! Only what you name is emitted: `tailwind!("bg-red-500")` is just a
 //! `BackgroundColor`, and `tailwind!("flex")` is just a `Node`.
 //!
+//! That order is a stable part of the API, so destructuring the tuple by
+//! position keeps working: any component added later is appended to the end,
+//! never inserted between the ones above.
+//!
 //! # Values
 //!
 //! - The spacing scale is Tailwind's: one unit is 4px (`p-4` = 16px),
@@ -53,7 +57,10 @@
 //! - Colors come from Bevy's built-in Tailwind palette
 //!   (`bevy::color::palettes::tailwind`): `bg-slate-900`, `text-amber-300`,
 //!   plus `white`, `black`, and `transparent`. Opacity modifiers are
-//!   supported: `bg-black/50`.
+//!   supported: `bg-black/50`. Every color expands to a `Color::Srgba`
+//!   value — including `white`/`black`/`transparent`, which are *not*
+//!   `Color::WHITE`/`BLACK`/`NONE` (those are `LinearRgba` constants, and a
+//!   `Color` in one color space is never `==` to the same color in another).
 //!
 //! # Merging
 //!
@@ -64,6 +71,7 @@
 mod class;
 mod color;
 mod style;
+mod value;
 mod values;
 
 use proc_macro::TokenStream;

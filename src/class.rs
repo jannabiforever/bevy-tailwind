@@ -1,11 +1,9 @@
 //! The class dispatcher: maps a single Tailwind utility class onto
 //! [`Styles`].
 
-use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
-
 use crate::color::parse_color;
 use crate::style::{NodeProp, Styles};
+use crate::value::{FontSize, Value};
 use crate::values::{
     Length, LengthOpts, ScreenAxis, arbitrary, parse_css_length, parse_length, parse_number,
 };
@@ -34,18 +32,13 @@ pub fn apply_class(styles: &mut Styles, class: &str) -> Result<(), String> {
     try_family(styles, class)
 }
 
-fn ui(ty: &str, variant: &str) -> TokenStream {
-    let ty = format_ident!("{ty}");
-    let variant = format_ident!("{variant}");
-    quote!(::bevy::ui::#ty::#variant)
+/// A fieldless variant of a `bevy::ui` enum, e.g. `Display::Flex`.
+fn ui(ty: &'static str, variant: &'static str) -> Value {
+    Value::Variant(ty, variant)
 }
 
-fn px(value: f32) -> TokenStream {
-    Length::Px(value).to_val_tokens()
-}
-
-fn f32_tokens(value: f32) -> TokenStream {
-    quote!(#value)
+fn px(value: f32) -> Value {
+    Value::Val(Length::Px(value))
 }
 
 /// Every fixed-name class. Kept in sync with [`try_exact`] (checked by a
@@ -189,10 +182,10 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
         "flex-initial" => flex_shorthand(s, 0.0, 1.0, Length::Auto),
         "flex-none" => flex_shorthand(s, 0.0, 0.0, Length::Auto),
 
-        "grow" => s.set(FlexGrow, f32_tokens(1.0)),
-        "grow-0" => s.set(FlexGrow, f32_tokens(0.0)),
-        "shrink" => s.set(FlexShrink, f32_tokens(1.0)),
-        "shrink-0" => s.set(FlexShrink, f32_tokens(0.0)),
+        "grow" => s.set(FlexGrow, Value::F32(1.0)),
+        "grow-0" => s.set(FlexGrow, Value::F32(0.0)),
+        "shrink" => s.set(FlexShrink, Value::F32(1.0)),
+        "shrink-0" => s.set(FlexShrink, Value::F32(0.0)),
 
         "justify-normal" => s.set(JustifyContent, ui("JustifyContent", "Default")),
         "justify-start" => s.set(JustifyContent, ui("JustifyContent", "FlexStart")),
@@ -265,7 +258,7 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
 
         "aspect-square" => s.set(AspectRatio, aspect_ratio(1.0)),
         "aspect-video" => s.set(AspectRatio, aspect_ratio(16.0 / 9.0)),
-        "aspect-auto" => s.set(AspectRatio, quote!(::core::option::Option::None)),
+        "aspect-auto" => s.set(AspectRatio, Value::AspectRatio(None)),
 
         "border" => s.set_all(BORDER_ALL, px(1.0)),
         "rounded" => s.set_all(RADIUS_ALL, px(4.0)),
@@ -296,28 +289,28 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
 }
 
 fn flex_shorthand(s: &mut Styles, grow: f32, shrink: f32, basis: Length) {
-    s.set(FlexGrow, f32_tokens(grow));
-    s.set(FlexShrink, f32_tokens(shrink));
-    s.set(FlexBasis, basis.to_val_tokens());
+    s.set(FlexGrow, Value::F32(grow));
+    s.set(FlexShrink, Value::F32(shrink));
+    s.set(FlexBasis, Value::Val(basis));
 }
 
-fn place_content(s: &mut Styles, variant: &str) {
+fn place_content(s: &mut Styles, variant: &'static str) {
     s.set(AlignContent, ui("AlignContent", variant));
     s.set(JustifyContent, ui("JustifyContent", variant));
 }
 
-fn place_items(s: &mut Styles, variant: &str) {
+fn place_items(s: &mut Styles, variant: &'static str) {
     s.set(AlignItems, ui("AlignItems", variant));
     s.set(JustifyItems, ui("JustifyItems", variant));
 }
 
-fn place_self(s: &mut Styles, variant: &str) {
+fn place_self(s: &mut Styles, variant: &'static str) {
     s.set(AlignSelf, ui("AlignSelf", variant));
     s.set(JustifySelf, ui("JustifySelf", variant));
 }
 
-fn aspect_ratio(ratio: f32) -> TokenStream {
-    quote!(::core::option::Option::Some(#ratio))
+fn aspect_ratio(ratio: f32) -> Value {
+    Value::AspectRatio(Some(ratio))
 }
 
 /// Length-valued utility families: `(prefix, target slots, accepted values)`.
@@ -381,7 +374,7 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
         if let Some(value) = class.strip_prefix(prefix) {
             return match parse_length(value, *opts) {
                 Some(len) => {
-                    s.set_all(props, len.to_val_tokens());
+                    s.set_all(props, Value::Val(len));
                     Ok(())
                 }
                 None => Err(invalid_value(class, value)),
@@ -392,7 +385,7 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
     if let Some(value) = class.strip_prefix("bg-") {
         return match parse_color(value) {
             Some(color) => {
-                s.background = Some(color.to_color_tokens());
+                s.background = Some(Value::Color(color));
                 Ok(())
             }
             None => Err(invalid_value(class, value)),
@@ -425,7 +418,7 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
     if let Some(value) = class.strip_prefix("grow-") {
         return match parse_float(value) {
             Some(v) => {
-                s.set(FlexGrow, f32_tokens(v));
+                s.set(FlexGrow, Value::F32(v));
                 Ok(())
             }
             None => Err(invalid_value(class, value)),
@@ -434,7 +427,7 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
     if let Some(value) = class.strip_prefix("shrink-") {
         return match parse_float(value) {
             Some(v) => {
-                s.set(FlexShrink, f32_tokens(v));
+                s.set(FlexShrink, Value::F32(v));
                 Ok(())
             }
             None => Err(invalid_value(class, value)),
@@ -502,7 +495,7 @@ fn text_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
         ("9xl", 128.0),
     ];
     if let Some((_, size)) = SIZES.iter().find(|(name, _)| *name == value) {
-        s.font_size = Some(quote!(::bevy::text::FontSize::Px(#size)));
+        s.font_size = Some(Value::FontSize(FontSize::Px(*size)));
         return Ok(());
     }
     // Arbitrary font sizes: `text-[18px]`, `text-[1.5rem]`, `text-[4vw]`.
@@ -512,23 +505,23 @@ fn text_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
         if let Some(rem) = inner.strip_suffix("rem")
             && let Some(v) = parse_number(rem)
         {
-            s.font_size = Some(quote!(::bevy::text::FontSize::Rem(#v)));
+            s.font_size = Some(Value::FontSize(FontSize::Rem(v)));
             return Ok(());
         }
         let size = match parse_css_length(inner) {
-            Some(Length::Px(v)) => quote!(::bevy::text::FontSize::Px(#v)),
-            Some(Length::Vw(v)) => quote!(::bevy::text::FontSize::Vw(#v)),
-            Some(Length::Vh(v)) => quote!(::bevy::text::FontSize::Vh(#v)),
-            Some(Length::VMin(v)) => quote!(::bevy::text::FontSize::VMin(#v)),
-            Some(Length::VMax(v)) => quote!(::bevy::text::FontSize::VMax(#v)),
+            Some(Length::Px(v)) => FontSize::Px(v),
+            Some(Length::Vw(v)) => FontSize::Vw(v),
+            Some(Length::Vh(v)) => FontSize::Vh(v),
+            Some(Length::VMin(v)) => FontSize::VMin(v),
+            Some(Length::VMax(v)) => FontSize::VMax(v),
             _ => return Err(invalid_value(class, value)),
         };
-        s.font_size = Some(size);
+        s.font_size = Some(Value::FontSize(size));
         return Ok(());
     }
     match parse_color(value) {
         Some(color) => {
-            s.text_color = Some(color.to_color_tokens());
+            s.text_color = Some(Value::Color(color));
             Ok(())
         }
         None => Err(invalid_value(class, value)),
@@ -579,7 +572,7 @@ fn rounded_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> 
         "4xl" => px(32.0),
         "full" => px(9999.0),
         _ => match arbitrary(size).and_then(parse_css_length) {
-            Some(len) => len.to_val_tokens(),
+            Some(len) => Value::Val(len),
             None => return Err(invalid_value(class, size)),
         },
     };
@@ -638,13 +631,13 @@ fn border_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> {
         return Ok(());
     }
     if let Some(len) = arbitrary(value).and_then(parse_css_length) {
-        s.set_all(width_props, len.to_val_tokens());
+        s.set_all(width_props, Value::Val(len));
         return Ok(());
     }
     if let Some(color) = parse_color(value) {
-        let tokens = color.to_color_tokens();
+        let color = Value::Color(color);
         for &slot in color_slots {
-            s.border_color[slot] = Some(tokens.clone());
+            s.border_color[slot] = Some(color.clone());
         }
         return Ok(());
     }
@@ -653,14 +646,13 @@ fn border_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> {
 
 fn z_value(s: &mut Styles, class: &str, value: &str, negative: bool) -> Result<(), String> {
     if value == "auto" {
-        s.z_index = Some(quote!(0i32));
+        s.z_index = Some(Value::I32(0));
         return Ok(());
     }
     let digits = arbitrary(value).unwrap_or(value);
     match digits.parse::<i32>() {
         Ok(z) => {
-            let z = if negative { -z } else { z };
-            s.z_index = Some(quote!(#z));
+            s.z_index = Some(Value::I32(if negative { -z } else { z }));
             Ok(())
         }
         Err(_) => Err(invalid_value(class, value)),
@@ -689,16 +681,15 @@ fn aspect_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> 
     }
 }
 
-fn grid_template(value: &str) -> Option<TokenStream> {
+fn grid_template(value: &str) -> Option<Value> {
     if value == "none" {
-        return Some(quote!(::std::vec::Vec::new()));
+        return Some(Value::GridTracks(None));
     }
     let count: u16 = value.parse().ok()?;
     if count == 0 {
         return None;
     }
-    // Tailwind's `repeat(n, minmax(0, 1fr))` == Bevy's `RepeatedGridTrack::flex`.
-    Some(quote!(::bevy::ui::RepeatedGridTrack::flex(#count, 1.0)))
+    Some(Value::GridTracks(Some(count)))
 }
 
 fn grid_placement_value(
@@ -782,7 +773,7 @@ fn apply_negative(s: &mut Styles, rest: &str, class: &str) -> Result<(), String>
         if let Some(value) = rest.strip_prefix(prefix) {
             return match parse_length(value, NEGATIVE_OPTS) {
                 Some(len) => {
-                    s.set_all(props, len.negate().to_val_tokens());
+                    s.set_all(props, Value::Val(len.negate()));
                     Ok(())
                 }
                 None => Err(invalid_value(class, value)),

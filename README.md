@@ -62,6 +62,10 @@ component, or `()` for an empty string):
 | 7 | `TextColor` | `text-{color}` |
 | 8 | `Visibility` | `visible`, `invisible` |
 
+The order is a stable part of the API — components added in future releases are
+**appended**, never inserted — so destructuring the tuple by position keeps
+working.
+
 Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left by
 8px and the rest by 16px; `border-2 border-t-4` thickens only the top edge.
 
@@ -141,7 +145,11 @@ Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left
 - **Colors** use Bevy's built-in Tailwind palette
   (`bevy::color::palettes::tailwind`) — all 22 families, shades 50–950 — plus
   `white`, `black`, `transparent`, and hex. Opacity modifiers: `bg-black/50`,
-  `text-white/[0.35]`.
+  `text-white/[0.35]`. Every color expands to a `Color::Srgba` value, so
+  colors from different classes compare and blend consistently. In particular
+  `text-white` is `Color::Srgba(Srgba::WHITE)`, not `Color::WHITE` — the
+  latter is a `LinearRgba` constant, and `Color`'s `PartialEq` is per color
+  space.
 
 ## Not supported (yet)
 

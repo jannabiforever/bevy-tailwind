@@ -169,7 +169,8 @@ fn text_styling() {
     assert_eq!(font.weight, FontWeight::BOLD);
     assert_eq!(font.style, FontStyle::Italic);
     assert_eq!(layout.justify, Justify::Center);
-    assert_eq!(color.0, Color::WHITE);
+    // sRGB, not `Color::WHITE` — see `colors_always_use_the_srgba_variant`.
+    assert_eq!(color.0, Color::Srgba(Srgba::WHITE));
 
     let font: TextFont = tailwind!("text-[1.5rem]");
     assert_eq!(font.font_size, FontSize::Rem(1.5));
@@ -231,6 +232,13 @@ fn visibility_component() {
     assert_eq!(visibility, Visibility::Hidden);
 }
 
+/// The emitted tuple's order and length are a public contract: user code
+/// destructures it by position and type, exactly as below.
+///
+/// The eight positions here are frozen. Future components may only be
+/// **appended** — inserting, reordering or removing one silently
+/// mis-assigns every binding in every downstream destructuring, and it
+/// compiles wherever two adjacent types happen to be interchangeable.
 #[test]
 fn components_come_out_in_a_fixed_order() {
     let (node, background, border_color, z, font, layout, color, visibility): (
@@ -256,8 +264,103 @@ fn components_come_out_in_a_fixed_order() {
     assert_eq!(z.0, 50);
     assert_eq!(font.font_size, FontSize::Px(20.0));
     assert_eq!(layout.justify, Justify::Center);
-    assert_eq!(color.0, Color::WHITE);
+    assert_eq!(color.0, Color::Srgba(Srgba::WHITE));
     assert_eq!(visibility, Visibility::Visible);
+}
+
+/// Every color class must land in the same color space.
+///
+/// `Color::WHITE`, `Color::BLACK` and `Color::NONE` are `LinearRgba`
+/// constants while the palette is sRGB, so emitting them would make
+/// `bg-white` compare unequal to a visually identical palette color and
+/// would make any future interpolation between the two fail outright
+/// (`try_interpolate_stable` errors across color spaces).
+#[test]
+fn colors_always_use_the_srgba_variant() {
+    fn srgba(color: Color) -> Srgba {
+        match color {
+            Color::Srgba(srgba) => srgba,
+            other => panic!("expected Color::Srgba, got {other:?}"),
+        }
+    }
+
+    let cases: [BackgroundColor; 10] = [
+        tailwind!("bg-white"),
+        tailwind!("bg-white/50"),
+        tailwind!("bg-black"),
+        tailwind!("bg-black/50"),
+        tailwind!("bg-transparent"),
+        tailwind!("bg-red-500"),
+        tailwind!("bg-sky-300/25"),
+        tailwind!("bg-[#22ccff]"),
+        tailwind!("bg-[#22ccff80]"),
+        tailwind!("bg-[#22ccff]/50"),
+    ];
+    for case in cases {
+        srgba(case.0);
+    }
+
+    let text: TextColor = tailwind!("text-white");
+    srgba(text.0);
+    let border: BorderColor = tailwind!("border-black");
+    srgba(border.top);
+
+    assert_eq!(srgba(cases[0].0), Srgba::WHITE);
+    assert_eq!(srgba(cases[2].0), Srgba::BLACK);
+    assert_eq!(srgba(cases[4].0), Srgba::NONE);
+}
+
+/// Every color expression must be `const`-evaluable.
+///
+/// State variants bake their values into `'static` tables, so a color that
+/// only works at runtime is a color that cannot be a variant. The
+/// hex-with-opacity form used to expand through `Srgba::rgb_u8`, which is
+/// not a `const fn` (E0015) — this test is what keeps it from coming back.
+#[test]
+fn colors_are_const_expressions() {
+    const PALETTE: BackgroundColor = tailwind!("bg-red-500");
+    const PALETTE_ALPHA: BackgroundColor = tailwind!("bg-sky-300/25");
+    const WHITE: BackgroundColor = tailwind!("bg-white");
+    const WHITE_ALPHA: BackgroundColor = tailwind!("bg-white/50");
+    const BLACK: BackgroundColor = tailwind!("bg-black");
+    const TRANSPARENT: BackgroundColor = tailwind!("bg-transparent");
+    const HEX: BackgroundColor = tailwind!("bg-[#22ccff]");
+    const HEX_CHANNEL_ALPHA: BackgroundColor = tailwind!("bg-[#22ccff80]");
+    const HEX_MODIFIER_ALPHA: BackgroundColor = tailwind!("bg-[#22ccff]/50");
+    const TEXT: TextColor = tailwind!("text-amber-300/80");
+
+    assert_eq!(PALETTE.0, Color::Srgba(palette::RED_500));
+    assert_eq!(
+        PALETTE_ALPHA.0,
+        Color::Srgba(Srgba {
+            alpha: 0.25,
+            ..palette::SKY_300
+        })
+    );
+    assert_eq!(WHITE.0, Color::Srgba(Srgba::WHITE));
+    assert_eq!(WHITE_ALPHA.0, Color::srgba(1.0, 1.0, 1.0, 0.5));
+    assert_eq!(BLACK.0, Color::Srgba(Srgba::BLACK));
+    assert_eq!(TRANSPARENT.0, Color::Srgba(Srgba::NONE));
+    assert_eq!(HEX.0, Color::srgba_u8(0x22, 0xcc, 0xff, 0xff));
+    assert_eq!(HEX_CHANNEL_ALPHA.0, Color::srgba_u8(0x22, 0xcc, 0xff, 0x80));
+    // The precomputed channels must be bit-identical to what dividing by 255
+    // at runtime would have produced.
+    assert_eq!(
+        HEX_MODIFIER_ALPHA.0,
+        Color::srgba(
+            0x22 as f32 / 255.0,
+            0xcc as f32 / 255.0,
+            0xff as f32 / 255.0,
+            0.5,
+        )
+    );
+    assert_eq!(
+        TEXT.0,
+        Color::Srgba(Srgba {
+            alpha: 0.8,
+            ..palette::AMBER_300
+        })
+    );
 }
 
 #[test]

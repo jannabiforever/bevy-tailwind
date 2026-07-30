@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
+use crate::value::Value;
+
 /// One independently overridable slot of [`bevy::ui::Node`].
 ///
 /// `UiRect`-valued fields (margin/padding/border), `BorderRadius`, and
@@ -94,21 +96,24 @@ impl GridPlace {
 }
 
 /// Everything a class list can set, in resolved (last-one-wins) form.
+///
+/// Slots hold typed [`Value`]s rather than tokens, so merging and comparison
+/// are structural; see [`crate::value`].
 #[derive(Default)]
 pub struct Styles {
-    node: BTreeMap<NodeProp, TokenStream>,
+    node: BTreeMap<NodeProp, Value>,
     pub grid_row: GridPlace,
     pub grid_column: GridPlace,
-    pub background: Option<TokenStream>,
+    pub background: Option<Value>,
     /// Border side colors in `top, right, bottom, left` order.
-    pub border_color: [Option<TokenStream>; 4],
-    pub z_index: Option<TokenStream>,
-    pub font_size: Option<TokenStream>,
+    pub border_color: [Option<Value>; 4],
+    pub z_index: Option<Value>,
+    pub font_size: Option<Value>,
     /// A `FontWeight` associated-constant name, e.g. `BOLD`.
     pub font_weight: Option<&'static str>,
     /// A `FontStyle` variant name: `Italic` or `Normal`.
     pub font_style: Option<&'static str>,
-    pub text_color: Option<TokenStream>,
+    pub text_color: Option<Value>,
     /// A `Justify` variant name, e.g. `Center`.
     pub text_justify: Option<&'static str>,
     /// A `Visibility` variant name: `Visible`, `Hidden`, or `Inherited`.
@@ -116,30 +121,39 @@ pub struct Styles {
 }
 
 impl Styles {
-    pub fn set(&mut self, prop: NodeProp, value: TokenStream) {
+    pub fn set(&mut self, prop: NodeProp, value: Value) {
         self.node.insert(prop, value);
     }
 
-    pub fn set_all(&mut self, props: &[NodeProp], value: TokenStream) {
+    pub fn set_all(&mut self, props: &[NodeProp], value: Value) {
         for &prop in props {
             self.node.insert(prop, value.clone());
         }
     }
 
     /// Emits the final bundle: `()`, a single component, or a tuple.
+    ///
+    /// # Component order is a public contract
+    ///
+    /// Callers destructure the result by position and type
+    /// (`let (node, background): (Node, BackgroundColor) = tailwind!(..)`),
+    /// so the order below is frozen and pinned by
+    /// `tests/tailwind.rs::components_come_out_in_a_fixed_order`. New
+    /// components may only ever be **appended** — never inserted, never
+    /// reordered, never removed.
     pub fn into_token_stream(self) -> TokenStream {
         let mut components = Vec::new();
 
         if let Some(node) = self.node_tokens() {
             components.push(node);
         }
-        if let Some(color) = &self.background {
+        if let Some(color) = self.background.as_ref().map(Value::to_tokens) {
             components.push(quote!(::bevy::ui::BackgroundColor(#color)));
         }
         if let Some(border_color) = self.border_color_tokens() {
             components.push(border_color);
         }
-        if let Some(z) = &self.z_index {
+        if let Some(z) = self.z_index.as_ref().map(Value::to_tokens) {
             components.push(quote!(::bevy::ui::ZIndex(#z)));
         }
         if let Some(font) = self.text_font_tokens() {
@@ -152,7 +166,7 @@ impl Styles {
                 ..::core::default::Default::default()
             }));
         }
-        if let Some(color) = &self.text_color {
+        if let Some(color) = self.text_color.as_ref().map(Value::to_tokens) {
             components.push(quote!(::bevy::text::TextColor(#color)));
         }
         if let Some(visibility) = self.visibility {
@@ -249,7 +263,7 @@ impl Styles {
     }
 
     fn push_scalar(&self, fields: &mut Vec<TokenStream>, prop: NodeProp, name: &str) {
-        if let Some(value) = self.node.get(&prop) {
+        if let Some(value) = self.node.get(&prop).map(Value::to_tokens) {
             let name = format_ident!("{name}");
             fields.push(quote!(#name: #value));
         }
@@ -268,10 +282,10 @@ impl Styles {
             return None;
         }
         let x = x
-            .cloned()
+            .map(Value::to_tokens)
             .unwrap_or_else(|| quote!(::bevy::ui::OverflowAxis::DEFAULT));
         let y = y
-            .cloned()
+            .map(Value::to_tokens)
             .unwrap_or_else(|| quote!(::bevy::ui::OverflowAxis::DEFAULT));
         Some(quote!(overflow: ::bevy::ui::Overflow { x: #x, y: #y }))
     }
@@ -290,7 +304,7 @@ impl Styles {
             .iter()
             .zip(&values)
             .filter_map(|(side, value)| {
-                value.map(|value| {
+                value.map(Value::to_tokens).map(|value| {
                     let side = format_ident!("{side}");
                     quote!(#side: #value)
                 })
@@ -320,7 +334,7 @@ impl Styles {
             quote!(::bevy::ui::BorderRadius::DEFAULT),
         );
         let corner_fields = corners.iter().filter_map(|(corner, prop)| {
-            self.node.get(prop).map(|value| {
+            self.node.get(prop).map(Value::to_tokens).map(|value| {
                 let corner = format_ident!("{corner}");
                 quote!(#corner: #value)
             })
@@ -336,11 +350,13 @@ impl Styles {
             return None;
         }
         let [top, right, bottom, left] = &self.border_color;
+        // All four sides agreeing collapses to the `all` constructor. The
+        // comparison is on parsed values, so it does not care how each side
+        // was spelled.
         if let [Some(top), Some(right), Some(bottom), Some(left)] = &self.border_color
-            && [right, bottom, left]
-                .iter()
-                .all(|side| side.to_string() == top.to_string())
+            && [right, bottom, left].iter().all(|&side| side == top)
         {
+            let top = top.to_tokens();
             return Some(quote!(::bevy::ui::BorderColor::all(#top)));
         }
         let spread = spread_unless_complete(
@@ -355,7 +371,7 @@ impl Styles {
         ]
         .into_iter()
         .filter_map(|(side, value)| {
-            value.as_ref().map(|value| {
+            value.as_ref().map(Value::to_tokens).map(|value| {
                 let side = format_ident!("{side}");
                 quote!(#side: #value)
             })
@@ -371,7 +387,7 @@ impl Styles {
             return None;
         }
         let mut fields = Vec::new();
-        if let Some(size) = &self.font_size {
+        if let Some(size) = self.font_size.as_ref().map(Value::to_tokens) {
             fields.push(quote!(font_size: #size));
         }
         if let Some(weight) = self.font_weight {
@@ -396,5 +412,228 @@ fn spread_unless_complete(complete: bool, default: TokenStream) -> TokenStream {
         TokenStream::new()
     } else {
         quote!(..#default)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::class::apply_class;
+
+    fn expand(classes: &str) -> String {
+        let mut styles = Styles::default();
+        for class in classes.split_whitespace() {
+            apply_class(&mut styles, class).expect(classes);
+        }
+        styles.into_token_stream().to_string()
+    }
+
+    /// The exact expansion of a representative class per
+    /// [`Value`](crate::value::Value) variant and per emission path.
+    ///
+    /// This is a behavioral pin, not a style guide: the generated code is
+    /// what users compile, so a change here is a change to every downstream
+    /// build. Update an entry only when the new expansion is a deliberate,
+    /// documented decision.
+    const GOLDEN: &[(&str, &str)] = &[
+        ("", "()"),
+        (
+            "flex",
+            ":: bevy :: ui :: Node { display : :: bevy :: ui :: Display :: Flex , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "flex flex-col justify-center items-center gap-x-3",
+            ":: bevy :: ui :: Node { display : :: bevy :: ui :: Display :: Flex , align_items : :: bevy :: ui :: AlignItems :: Center , justify_content : :: bevy :: ui :: JustifyContent :: Center , flex_direction : :: bevy :: ui :: FlexDirection :: Column , column_gap : :: bevy :: ui :: Val :: Px (12f32) , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "p-4 px-2 pt-1",
+            ":: bevy :: ui :: Node { padding : :: bevy :: ui :: UiRect { left : :: bevy :: ui :: Val :: Px (8f32) , right : :: bevy :: ui :: Val :: Px (8f32) , top : :: bevy :: ui :: Val :: Px (4f32) , bottom : :: bevy :: ui :: Val :: Px (16f32) , } , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "mx-auto -mt-2",
+            ":: bevy :: ui :: Node { margin : :: bevy :: ui :: UiRect { left : :: bevy :: ui :: Val :: Auto , right : :: bevy :: ui :: Val :: Auto , top : :: bevy :: ui :: Val :: Px (- 8f32) , .. :: bevy :: ui :: UiRect :: DEFAULT } , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "w-1/2 h-screen min-h-4 max-w-[200px] basis-full",
+            ":: bevy :: ui :: Node { width : :: bevy :: ui :: Val :: Percent (50f32) , height : :: bevy :: ui :: Val :: Vh (100f32) , min_height : :: bevy :: ui :: Val :: Px (16f32) , max_width : :: bevy :: ui :: Val :: Px (200f32) , flex_basis : :: bevy :: ui :: Val :: Percent (100f32) , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "flex-1",
+            ":: bevy :: ui :: Node { flex_grow : 1f32 , flex_shrink : 1f32 , flex_basis : :: bevy :: ui :: Val :: Percent (0f32) , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "flex-none grow-[2.5]",
+            ":: bevy :: ui :: Node { flex_grow : 2.5f32 , flex_shrink : 0f32 , flex_basis : :: bevy :: ui :: Val :: Auto , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        ("z-10", ":: bevy :: ui :: ZIndex (10i32)"),
+        ("-z-[5]", ":: bevy :: ui :: ZIndex (- 5i32)"),
+        ("z-auto", ":: bevy :: ui :: ZIndex (0i32)"),
+        (
+            "aspect-video",
+            ":: bevy :: ui :: Node { aspect_ratio : :: core :: option :: Option :: Some (1.7777778f32) , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "aspect-square aspect-auto",
+            ":: bevy :: ui :: Node { aspect_ratio : :: core :: option :: Option :: None , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "grid grid-cols-3 grid-rows-2 grid-flow-col",
+            ":: bevy :: ui :: Node { display : :: bevy :: ui :: Display :: Grid , grid_auto_flow : :: bevy :: ui :: GridAutoFlow :: Column , grid_template_rows : :: bevy :: ui :: RepeatedGridTrack :: flex (2u16 , 1.0) , grid_template_columns : :: bevy :: ui :: RepeatedGridTrack :: flex (3u16 , 1.0) , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "grid-cols-none",
+            ":: bevy :: ui :: Node { grid_template_columns : :: std :: vec :: Vec :: new () , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "col-span-2 row-start-1 row-end-3",
+            ":: bevy :: ui :: Node { grid_row : :: bevy :: ui :: GridPlacement :: start_end (1i16 , 3i16) , grid_column : :: bevy :: ui :: GridPlacement :: span (2u16) , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "overflow-hidden overflow-x-scroll",
+            ":: bevy :: ui :: Node { overflow : :: bevy :: ui :: Overflow { x : :: bevy :: ui :: OverflowAxis :: Scroll , y : :: bevy :: ui :: OverflowAxis :: Hidden } , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "overflow-y-clip",
+            ":: bevy :: ui :: Node { overflow : :: bevy :: ui :: Overflow { x : :: bevy :: ui :: OverflowAxis :: DEFAULT , y : :: bevy :: ui :: OverflowAxis :: Clip } , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "rounded-lg rounded-tl-none",
+            ":: bevy :: ui :: Node { border_radius : :: bevy :: ui :: BorderRadius { top_left : :: bevy :: ui :: Val :: Px (0f32) , top_right : :: bevy :: ui :: Val :: Px (8f32) , bottom_right : :: bevy :: ui :: Val :: Px (8f32) , bottom_left : :: bevy :: ui :: Val :: Px (8f32) , } , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "rounded-full",
+            ":: bevy :: ui :: Node { border_radius : :: bevy :: ui :: BorderRadius { top_left : :: bevy :: ui :: Val :: Px (9999f32) , top_right : :: bevy :: ui :: Val :: Px (9999f32) , bottom_right : :: bevy :: ui :: Val :: Px (9999f32) , bottom_left : :: bevy :: ui :: Val :: Px (9999f32) , } , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "border-2 border-t-4 border-red-500",
+            "(:: bevy :: ui :: Node { border : :: bevy :: ui :: UiRect { left : :: bevy :: ui :: Val :: Px (2f32) , right : :: bevy :: ui :: Val :: Px (2f32) , top : :: bevy :: ui :: Val :: Px (4f32) , bottom : :: bevy :: ui :: Val :: Px (2f32) , } , .. :: bevy :: ui :: Node :: DEFAULT } , :: bevy :: ui :: BorderColor :: all (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500)))",
+        ),
+        (
+            "border-t-red-500 border-b-blue-500",
+            ":: bevy :: ui :: BorderColor { top : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500) , bottom : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: BLUE_500) , .. :: bevy :: ui :: BorderColor :: DEFAULT }",
+        ),
+        (
+            "border border-[3px]",
+            ":: bevy :: ui :: Node { border : :: bevy :: ui :: UiRect { left : :: bevy :: ui :: Val :: Px (3f32) , right : :: bevy :: ui :: Val :: Px (3f32) , top : :: bevy :: ui :: Val :: Px (3f32) , bottom : :: bevy :: ui :: Val :: Px (3f32) , } , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "bg-red-500",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))",
+        ),
+        (
+            "bg-sky-300/25",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba { alpha : 0.25f32 , .. :: bevy :: color :: palettes :: tailwind :: SKY_300 }))",
+        ),
+        (
+            "bg-white",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: WHITE))",
+        ),
+        (
+            "bg-white/50",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: srgba (1.0 , 1.0 , 1.0 , 0.5f32))",
+        ),
+        (
+            "bg-black",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: BLACK))",
+        ),
+        (
+            "bg-black/50",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: srgba (0.0 , 0.0 , 0.0 , 0.5f32))",
+        ),
+        (
+            "bg-transparent",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE))",
+        ),
+        (
+            "bg-transparent/50",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE))",
+        ),
+        (
+            "bg-[#22ccff]",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: srgba_u8 (34u8 , 204u8 , 255u8 , 255u8))",
+        ),
+        (
+            "bg-[#22ccff]/50",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: srgba (0.13333334f32 , 0.8f32 , 1f32 , 0.5f32))",
+        ),
+        (
+            "bg-[#22ccff80]",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: srgba_u8 (34u8 , 204u8 , 255u8 , 128u8))",
+        ),
+        (
+            "bg-[#2cf]",
+            ":: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: srgba_u8 (34u8 , 204u8 , 255u8 , 255u8))",
+        ),
+        (
+            "text-2xl font-bold italic text-center text-white",
+            "(:: bevy :: text :: TextFont { font_size : :: bevy :: text :: FontSize :: Px (24f32) , weight : :: bevy :: text :: FontWeight :: BOLD , style : :: bevy :: text :: FontStyle :: Italic , .. :: core :: default :: Default :: default () } , :: bevy :: text :: TextLayout { justify : :: bevy :: text :: Justify :: Center , .. :: core :: default :: Default :: default () } , :: bevy :: text :: TextColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: WHITE)))",
+        ),
+        (
+            "text-[1.5rem]",
+            ":: bevy :: text :: TextFont { font_size : :: bevy :: text :: FontSize :: Rem (1.5f32) , .. :: core :: default :: Default :: default () }",
+        ),
+        (
+            "text-[4vw] text-[18px]",
+            ":: bevy :: text :: TextFont { font_size : :: bevy :: text :: FontSize :: Px (18f32) , .. :: core :: default :: Default :: default () }",
+        ),
+        (
+            "text-[3vh]",
+            ":: bevy :: text :: TextFont { font_size : :: bevy :: text :: FontSize :: Vh (3f32) , .. :: core :: default :: Default :: default () }",
+        ),
+        (
+            "text-[2vmin] text-[2vmax]",
+            ":: bevy :: text :: TextFont { font_size : :: bevy :: text :: FontSize :: VMax (2f32) , .. :: core :: default :: Default :: default () }",
+        ),
+        (
+            "text-amber-300/80",
+            ":: bevy :: text :: TextColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba { alpha : 0.8f32 , .. :: bevy :: color :: palettes :: tailwind :: AMBER_300 }))",
+        ),
+        (
+            "visible",
+            ":: bevy :: camera :: visibility :: Visibility :: Visible",
+        ),
+        (
+            "invisible",
+            ":: bevy :: camera :: visibility :: Visibility :: Hidden",
+        ),
+        (
+            "box-border relative absolute block hidden",
+            ":: bevy :: ui :: Node { display : :: bevy :: ui :: Display :: None , box_sizing : :: bevy :: ui :: BoxSizing :: BorderBox , position_type : :: bevy :: ui :: PositionType :: Absolute , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "flex p-2 bg-slate-900 border border-slate-600 z-50 text-xl text-center text-white visible",
+            "(:: bevy :: ui :: Node { display : :: bevy :: ui :: Display :: Flex , padding : :: bevy :: ui :: UiRect { left : :: bevy :: ui :: Val :: Px (8f32) , right : :: bevy :: ui :: Val :: Px (8f32) , top : :: bevy :: ui :: Val :: Px (8f32) , bottom : :: bevy :: ui :: Val :: Px (8f32) , } , border : :: bevy :: ui :: UiRect { left : :: bevy :: ui :: Val :: Px (1f32) , right : :: bevy :: ui :: Val :: Px (1f32) , top : :: bevy :: ui :: Val :: Px (1f32) , bottom : :: bevy :: ui :: Val :: Px (1f32) , } , .. :: bevy :: ui :: Node :: DEFAULT } , :: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_900)) , :: bevy :: ui :: BorderColor :: all (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_600)) , :: bevy :: ui :: ZIndex (50i32) , :: bevy :: text :: TextFont { font_size : :: bevy :: text :: FontSize :: Px (20f32) , .. :: core :: default :: Default :: default () } , :: bevy :: text :: TextLayout { justify : :: bevy :: text :: Justify :: Center , .. :: core :: default :: Default :: default () } , :: bevy :: text :: TextColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: WHITE)) , :: bevy :: camera :: visibility :: Visibility :: Visible)",
+        ),
+    ];
+
+    #[test]
+    fn expansions_are_pinned() {
+        for (classes, expected) in GOLDEN {
+            assert_eq!(
+                &expand(classes),
+                expected,
+                "expansion changed for `{classes}`"
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_component_is_emitted_bare_not_as_a_one_tuple() {
+        assert!(!expand("flex").starts_with('('));
+        assert!(expand("flex bg-red-500").starts_with('('));
+    }
+
+    #[test]
+    fn identical_border_colors_collapse_however_they_are_spelled() {
+        // The old accumulator compared rendered token strings to decide
+        // this; the typed values make it structural.
+        assert!(expand("border-x-red-500 border-y-red-500").contains("BorderColor :: all"));
+        assert!(!expand("border-x-red-500 border-y-blue-500").contains("BorderColor :: all"));
+    }
+
+    #[test]
+    fn later_classes_win_per_slot() {
+        assert_eq!(expand("p-4 p-8"), expand("p-8"));
+        assert_eq!(expand("bg-red-500 bg-blue-500"), expand("bg-blue-500"));
     }
 }

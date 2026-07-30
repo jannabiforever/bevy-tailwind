@@ -119,6 +119,16 @@ fn parse_hex(s: &str) -> Option<ColorKind> {
 
 impl ColorValue {
     /// Emits a `bevy::color::Color` expression.
+    ///
+    /// Two properties of the emitted expression are load-bearing:
+    ///
+    /// - it is always the `Color::Srgba` variant. `Color::WHITE`/`BLACK`/
+    ///   `NONE` are `LinearRgba` constants, and mixing color spaces breaks
+    ///   both `PartialEq` against a palette color and interpolation between
+    ///   the two (`try_interpolate_stable` returns `Err` across spaces).
+    /// - it is a `const` expression, so callers can promote it into a
+    ///   `'static` table. That rules out `Srgba::rgb_u8`, which is not a
+    ///   `const fn`; the channels are divided out here instead.
     pub fn to_color_tokens(&self) -> TokenStream {
         match (&self.kind, self.alpha) {
             (ColorKind::Palette(name), None) => {
@@ -134,22 +144,32 @@ impl ColorValue {
                     ..::bevy::color::palettes::tailwind::#name
                 }))
             }
-            (ColorKind::White, None) => quote!(::bevy::color::Color::WHITE),
+            (ColorKind::White, None) => {
+                quote!(::bevy::color::Color::Srgba(::bevy::color::Srgba::WHITE))
+            }
             (ColorKind::White, Some(a)) => quote!(::bevy::color::Color::srgba(1.0, 1.0, 1.0, #a)),
-            (ColorKind::Black, None) => quote!(::bevy::color::Color::BLACK),
+            (ColorKind::Black, None) => {
+                quote!(::bevy::color::Color::Srgba(::bevy::color::Srgba::BLACK))
+            }
             (ColorKind::Black, Some(a)) => quote!(::bevy::color::Color::srgba(0.0, 0.0, 0.0, #a)),
-            (ColorKind::Transparent, _) => quote!(::bevy::color::Color::NONE),
-            (ColorKind::Hex { r, g, b, a }, alpha) => {
-                // An explicit `/N` modifier wins over a hex alpha channel.
-                if let Some(alpha) = alpha {
-                    quote!(::bevy::color::Color::Srgba(::bevy::color::Srgba {
-                        alpha: #alpha,
-                        ..::bevy::color::Srgba::rgb_u8(#r, #g, #b)
-                    }))
-                } else {
-                    let a = a.unwrap_or(u8::MAX);
-                    quote!(::bevy::color::Color::srgba_u8(#r, #g, #b, #a))
-                }
+            (ColorKind::Transparent, _) => {
+                quote!(::bevy::color::Color::Srgba(::bevy::color::Srgba::NONE))
+            }
+            // An explicit `/N` modifier wins over a hex alpha channel.
+            (ColorKind::Hex { r, g, b, .. }, Some(alpha)) => {
+                // `Srgba::rgb_u8` is what this used to spread over, but it is
+                // not a `const fn`; it divides each channel by 255, so doing
+                // that here yields the identical value in a `const` context.
+                let (r, g, b) = (
+                    f32::from(*r) / 255.0,
+                    f32::from(*g) / 255.0,
+                    f32::from(*b) / 255.0,
+                );
+                quote!(::bevy::color::Color::srgba(#r, #g, #b, #alpha))
+            }
+            (ColorKind::Hex { r, g, b, a }, None) => {
+                let a = a.unwrap_or(u8::MAX);
+                quote!(::bevy::color::Color::srgba_u8(#r, #g, #b, #a))
             }
         }
     }
