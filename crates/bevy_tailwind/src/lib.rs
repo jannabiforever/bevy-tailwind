@@ -122,10 +122,32 @@
 //! invisible rather than dropping it, as Bevy's own documentation asks —
 //! repeatedly inserting and removing an `Outline` moves the entity between
 //! archetype tables.
+//!
+//! # State variants
+//!
+//! The runtime half of `hover:` / `focus:` / `active:` lives in this crate:
+//! [`TwStyle`] holds the style tables the macro bakes, [`TwState`] holds which
+//! variants are live on an entity, and [`TailwindPlugin`] cascades one into the
+//! other in `PostUpdate`. All of it is `&'static` data and one `Changed`-gated
+//! system — nothing is parsed or allocated per frame.
+//!
+//! `tailwind!` does not emit [`TwStyle`] yet: a variant prefix in a class
+//! string is still a compile error, so adding the plugin today changes nothing
+//! about what your classes do.
 
 // So that this crate's own tests and examples can compile macro output that
 // names `::bevy_tailwind::*` — inside `src/`, the crate is otherwise only
 // reachable as `crate`. Doctests link by name and do not need it.
 extern crate self as bevy_tailwind;
 
+mod plugin;
+mod slot;
+mod state;
+mod style;
+mod write;
+
 pub use bevy_tailwind_macros::tailwind;
+pub use plugin::{TailwindPlugin, TailwindSystems, apply_tw_style};
+pub use slot::{PropMask, SLOT_COUNT, Set, Slot, SlotValue};
+pub use state::{TwState, VARIANT_COUNT, VariantIdx, sync_interaction};
+pub use style::TwStyle;
