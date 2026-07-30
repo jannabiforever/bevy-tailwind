@@ -7,7 +7,8 @@
 //! by reading the caller's manifest.
 //!
 //! The cost is one manifest read per expansion that actually emits a
-//! `TwStyle`; class strings with no variants never call in here.
+//! `TwStyle`; class strings with neither a variant nor a transition never call
+//! in here.
 
 use proc_macro_crate::FoundCrate;
 use proc_macro2::{Span, TokenStream};

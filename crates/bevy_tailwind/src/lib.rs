@@ -39,7 +39,7 @@
 //! 9. `BoxShadow` — from `shadow-*`
 //! 10. `TextShadow` — from `text-shadow-*`
 //! 11. `Outline` — from `outline-*`
-//! 12. [`TwStyle`] — from `hover:*`, `active:*`, `focus*:*`
+//! 12. [`TwStyle`] — from `hover:*`, `active:*`, `focus*:*`, `transition-*`
 //!
 //! Only what you name is emitted: `tailwind!("bg-red-500")` is just a
 //! `BackgroundColor`, and `tailwind!("flex")` is just a `Node`.
@@ -226,6 +226,57 @@
 //!
 //! The README lists these in full, along with the pattern for testing variants
 //! headlessly by writing `Interaction` yourself.
+//!
+//! # Transitions
+//!
+//! `transition-colors` makes a variant's colors travel instead of jump, over
+//! `duration-*` at `ease-*`, after `delay-*`:
+//!
+//! ```rust,no_run
+//! # use bevy_tailwind::tailwind;
+//! let _ = tailwind!(
+//!     "px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-600 \
+//!      transition-colors duration-200 ease-out"
+//! );
+//! ```
+//!
+//! Durations and delays are plain milliseconds — Tailwind v4 has no fixed
+//! scale — and arbitrary values take a CSS time: `duration-[0.25s]`,
+//! `delay-[80ms]`. The curves are `ease-linear`, `ease-in`, `ease-out`,
+//! `ease-in-out` (the default) and `ease-initial`, plus
+//! `ease-[cubic-bezier(a,b,c,d)]` and, as an extension, `ease-[bevy:BackOut]`
+//! for any of Bevy's own [`EaseFunction`](bevy::math::curve::EaseFunction)
+//! curves. Every CSS curve is exact rather than approximated: their
+//! coefficients are baked by the macro, because no built-in curve comes within
+//! 0.28 of Tailwind's default `ease-in-out`.
+//!
+//! The whole thing is one [`Transition`] inside the [`TwStyle`] that variants
+//! already emit, so the component tuple does not grow. In-flight state lives in
+//! [`Tweens`], which arrives through `#[require]`.
+//!
+//! What travels is what the property list covers **and** what can be
+//! interpolated: `transition-colors` moves every color slot;
+//! `transition` also names opacity, shadows and transforms, none of which this
+//! crate has slots for yet; `transition-all` adds border widths, corner radii
+//! and outline metrics, which move the layout and so re-run Bevy's layout pass
+//! on every frame of the tween. `transition-none` emits nothing.
+//! `transition-transform` is a compile error until there are transform
+//! utilities to transition.
+//!
+//! Four behaviours worth knowing before you meet them:
+//!
+//! - **Lengths in different units snap.** `Val` interpolates within one unit
+//!   only, so `hover:rounded-[50%]` over `rounded-lg` jumps on the first frame
+//!   rather than travelling. Bevy's own `TryStableInterpolate` documentation
+//!   names snapping as the intended response.
+//! - **Nothing travels on the frame an entity spawns**, matching CSS: a
+//!   transition describes a change, and a first style is not one.
+//! - **Reversing restarts the clock.** Leaving a hover 10% into a 200ms
+//!   transition takes another 200ms to travel that 10% back. CSS shortens the
+//!   reverse; this does not, yet.
+//! - **A transition extends the ownership contract in time.** While a slot is
+//!   travelling it is written every frame, so a write of your own into it is
+//!   overwritten for the length of the transition rather than for one frame.
 
 // So that this crate's own tests and examples can compile macro output that
 // names `::bevy_tailwind::*` — inside `src/`, the crate is otherwise only
@@ -236,12 +287,14 @@ mod plugin;
 mod slot;
 mod state;
 mod style;
+mod tween;
 mod write;
 
 pub use bevy_tailwind_macros::tailwind;
-pub use plugin::{TailwindPlugin, TailwindSystems, apply_tw_style};
+pub use plugin::{TailwindPlugin, TailwindSystems, apply_tw_style, drive_transitions};
 pub use slot::{PropMask, SLOT_COUNT, Set, Slot, SlotValue};
 #[cfg(feature = "focus")]
 pub use state::sync_focus;
 pub use state::{TwState, VARIANT_COUNT, VariantIdx, sync_interaction};
 pub use style::TwStyle;
+pub use tween::{Easing, Transition, Tween, Tweens};

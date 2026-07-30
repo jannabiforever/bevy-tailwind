@@ -186,6 +186,17 @@ pub fn variant_sets(
              inert value to revert to; shadow variants are deferred",
         );
     }
+    if styles.transition.is_some()
+        || styles.duration.is_some()
+        || styles.delay.is_some()
+        || styles.easing.is_some()
+    {
+        return not_variantable(
+            "a transition belongs to the entity rather than to one of its states — it \
+             describes how every state change travels, so `transition-*`, `duration-*`, \
+             `delay-*` and `ease-*` go in the base classes",
+        );
+    }
     if styles.text_justify.is_some() {
         return not_variantable(
             "it sets `TextLayout`, which does not implement `PartialEq`, so a write \

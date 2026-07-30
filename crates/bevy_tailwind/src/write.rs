@@ -50,6 +50,48 @@ pub(crate) struct Targets<'w> {
     pub box_shadow: Option<Mut<'w, BoxShadow>>,
 }
 
+/// [`Targets`] as a query fragment, so the cascade and the tween driver ask for
+/// the same components in the same order.
+pub(crate) type TargetsQuery = (
+    Option<&'static mut Node>,
+    Option<&'static mut BackgroundColor>,
+    Option<&'static mut BorderColor>,
+    Option<&'static mut TextColor>,
+    Option<&'static mut Outline>,
+    Option<&'static mut UiTransform>,
+    Option<&'static mut ZIndex>,
+    Option<&'static mut BoxShadow>,
+);
+
+/// One entity's worth of [`TargetsQuery`].
+pub(crate) type TargetsItem<'w> = (
+    Option<Mut<'w, Node>>,
+    Option<Mut<'w, BackgroundColor>>,
+    Option<Mut<'w, BorderColor>>,
+    Option<Mut<'w, TextColor>>,
+    Option<Mut<'w, Outline>>,
+    Option<Mut<'w, UiTransform>>,
+    Option<Mut<'w, ZIndex>>,
+    Option<Mut<'w, BoxShadow>>,
+);
+
+impl<'w> Targets<'w> {
+    pub(crate) fn new(item: TargetsItem<'w>) -> Self {
+        let (node, background, border_color, text_color, outline, transform, z_index, box_shadow) =
+            item;
+        Self {
+            node,
+            background,
+            border_color,
+            text_color,
+            outline,
+            transform,
+            z_index,
+            box_shadow,
+        }
+    }
+}
+
 /// Writes one resolved slot value into whichever component owns it.
 ///
 /// A value of the wrong kind for its slot is ignored. The macro pairs slots
@@ -109,6 +151,45 @@ pub(crate) fn write_slot(slot: Slot, value: SlotValue, targets: &mut Targets<'_>
                 shadow(target, layers);
             }
         }
+    }
+}
+
+/// Reads what a slot currently holds, or `None` when its component is absent.
+///
+/// This is where a tween's starting value comes from, so it has to run
+/// **before** the cascade writes the slot — otherwise every transition would
+/// start from the value it is travelling to. Reading through `Mut`'s `Deref`
+/// touches no change flags.
+pub(crate) fn read_slot(slot: Slot, targets: &Targets<'_>) -> Option<SlotValue> {
+    let paint = |value: Color| Some(SlotValue::Color(value));
+    let len = |value: Val| Some(SlotValue::Val(value));
+    match slot {
+        Slot::Background => paint(targets.background.as_ref()?.0),
+        Slot::BorderColorTop => paint(targets.border_color.as_ref()?.top),
+        Slot::BorderColorRight => paint(targets.border_color.as_ref()?.right),
+        Slot::BorderColorBottom => paint(targets.border_color.as_ref()?.bottom),
+        Slot::BorderColorLeft => paint(targets.border_color.as_ref()?.left),
+        Slot::BorderWidthTop => len(targets.node.as_ref()?.border.top),
+        Slot::BorderWidthRight => len(targets.node.as_ref()?.border.right),
+        Slot::BorderWidthBottom => len(targets.node.as_ref()?.border.bottom),
+        Slot::BorderWidthLeft => len(targets.node.as_ref()?.border.left),
+        Slot::RadiusTopLeft => len(targets.node.as_ref()?.border_radius.top_left),
+        Slot::RadiusTopRight => len(targets.node.as_ref()?.border_radius.top_right),
+        Slot::RadiusBottomRight => len(targets.node.as_ref()?.border_radius.bottom_right),
+        Slot::RadiusBottomLeft => len(targets.node.as_ref()?.border_radius.bottom_left),
+        Slot::TextColor => paint(targets.text_color.as_ref()?.0),
+        Slot::ZIndex => Some(SlotValue::F32(targets.z_index.as_ref()?.0 as f32)),
+        Slot::OutlineWidth => len(targets.outline.as_ref()?.width),
+        Slot::OutlineOffset => len(targets.outline.as_ref()?.offset),
+        Slot::OutlineColor => paint(targets.outline.as_ref()?.color),
+        Slot::TranslateX => len(targets.transform.as_ref()?.translation.x),
+        Slot::TranslateY => len(targets.transform.as_ref()?.translation.y),
+        Slot::ScaleX => Some(SlotValue::F32(targets.transform.as_ref()?.scale.x)),
+        Slot::ScaleY => Some(SlotValue::F32(targets.transform.as_ref()?.scale.y)),
+        Slot::Rotation => Some(SlotValue::Rot2(targets.transform.as_ref()?.rotation)),
+        // Never reached: a stack is not lerpable, so nothing ever asks where a
+        // tween on it would start.
+        Slot::BoxShadow => None,
     }
 }
 

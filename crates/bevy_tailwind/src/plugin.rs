@@ -1,18 +1,18 @@
 //! The plugin, the schedule, and the apply/revert cascade.
 
 use bevy::app::{App, Plugin, PostUpdate};
+use bevy::ecs::change_detection::{DetectChanges, DetectChangesMut, Ref};
 use bevy::ecs::query::{Changed, Or};
 use bevy::ecs::schedule::{IntoScheduleConfigs, SystemSet};
-use bevy::ecs::system::{Local, Query};
-use bevy::text::TextColor;
-use bevy::ui::{
-    BackgroundColor, BorderColor, BoxShadow, Node, Outline, UiSystems, UiTransform, ZIndex,
-};
+use bevy::ecs::system::{Local, Query, Res};
+use bevy::time::Time;
+use bevy::ui::UiSystems;
 
 use crate::slot::{SLOT_COUNT, Set, Slot, SlotValue};
 use crate::state::{TwState, VariantIdx, sync_interaction};
 use crate::style::TwStyle;
-use crate::write::{Targets, write_slot};
+use crate::tween::{Tween, Tweens};
+use crate::write::{Targets, TargetsQuery, read_slot, write_slot};
 
 /// The phases `bevy_tailwind` runs in, so you can order your own systems
 /// around them.
@@ -25,8 +25,12 @@ pub enum TailwindSystems {
     /// frame's input.
     Sync,
     /// [`TwStyle`](crate::TwStyle) is cascaded into the components it names.
-    /// After this, the styled components hold this frame's values.
+    /// After this, the styled components hold this frame's values — except the
+    /// slots a `transition-*` put in flight, which hold last frame's.
     Apply,
+    /// In-flight tweens are advanced and written. After this, everything holds
+    /// this frame's values.
+    Transition,
 }
 
 /// Makes state-variant classes do something.
@@ -43,7 +47,7 @@ pub enum TailwindSystems {
 ///
 /// # Schedule
 ///
-/// Both systems run in `PostUpdate`, chained, `.before(UiSystems::Prepare)`
+/// Every system runs in `PostUpdate`, chained, `.before(UiSystems::Prepare)`
 /// **and** `.before(UiSystems::Stack)`.
 ///
 /// The second constraint is not redundant. `bevy_ui` chains
@@ -74,7 +78,11 @@ impl Plugin for TailwindPlugin {
     fn build(&self, app: &mut App) {
         app.configure_sets(
             PostUpdate,
-            (TailwindSystems::Sync, TailwindSystems::Apply)
+            (
+                TailwindSystems::Sync,
+                TailwindSystems::Apply,
+                TailwindSystems::Transition,
+            )
                 .chain()
                 .before(UiSystems::Prepare)
                 // `UiSystems::Stack` is absent from bevy_ui's `configure_sets`
@@ -86,6 +94,7 @@ impl Plugin for TailwindPlugin {
             (
                 sync_interaction.in_set(TailwindSystems::Sync),
                 apply_tw_style.in_set(TailwindSystems::Apply),
+                drive_transitions.in_set(TailwindSystems::Transition),
             ),
         );
 
@@ -118,22 +127,17 @@ impl Plugin for TailwindPlugin {
     }
 }
 
-/// A style plus every component a cascade can write into.
+/// A style, the state it resolves against, its in-flight tweens, and every
+/// component a cascade can write into.
 ///
-/// All the write targets are optional: text lives on entities with a
-/// `TextColor` and no `Node`, containers have the reverse, and `Outline` is
-/// never inserted by Bevy on its own.
+/// The style is a `Ref` so the cascade can tell a spawn from a state change:
+/// see [`apply_tw_style`]. `Tweens` is optional only for robustness —
+/// `TwStyle` requires it — and its absence means "write everything directly".
 type StyleAndTargets = (
-    &'static TwStyle,
+    Ref<'static, TwStyle>,
     &'static TwState,
-    Option<&'static mut Node>,
-    Option<&'static mut BackgroundColor>,
-    Option<&'static mut BorderColor>,
-    Option<&'static mut TextColor>,
-    Option<&'static mut Outline>,
-    Option<&'static mut UiTransform>,
-    Option<&'static mut ZIndex>,
-    Option<&'static mut BoxShadow>,
+    Option<&'static mut Tweens>,
+    TargetsQuery,
 );
 
 /// The one filter term the apply system will ever need: every variant family
@@ -155,23 +159,30 @@ type StateOrStyleChanged = Or<(Changed<TwState>, Changed<TwStyle>)>;
 /// component and no more however many variant families exist, because every
 /// variant is a bit in the same `TwState` byte. `Added` implies `Changed`, so
 /// a freshly spawned entity is cascaded on its spawn frame.
+///
+/// # Where transitions plug in
+///
+/// At exactly one point: the flush at the bottom. A slot the style's
+/// [`Transition`](crate::Transition) covers is not written but *retargeted* —
+/// a tween is started from whatever the slot holds right now towards the
+/// resolved value, and [`drive_transitions`] walks it there over the next few
+/// frames.
+///
+/// Reading the current value has to happen here, in the same system, before
+/// anything is written. A separate retarget pass running after the cascade
+/// would find the slot already holding its destination and animate nothing.
+/// And when a tween is already in flight, its *sample* is the current value —
+/// which is what makes reversing mid-travel continue from where the pixel
+/// visibly is instead of jumping back to the far end.
+///
+/// Nothing travels on the frame the style appears: a transition describes how
+/// a value *changes*, and an entity's first style is not a change. That is CSS's
+/// rule too, and it is why the style is queried as a `Ref`.
 pub fn apply_tw_style(
     mut scratch: Local<[Option<SlotValue>; SLOT_COUNT]>,
     mut query: Query<StyleAndTargets, StateOrStyleChanged>,
 ) {
-    for (
-        style,
-        state,
-        node,
-        background,
-        border_color,
-        text_color,
-        outline,
-        transform,
-        z_index,
-        box_shadow,
-    ) in &mut query
-    {
+    for (style, state, mut tweens, target_components) in &mut query {
         scratch.fill(None);
         // `base` is total over the slot union, so every slot any variant can
         // touch gets a value here — that is what makes reverting a plain write.
@@ -184,21 +195,86 @@ pub fn apply_tw_style(
             }
         }
 
-        let mut targets = Targets {
-            node,
-            background,
-            border_color,
-            text_color,
-            outline,
-            transform,
-            z_index,
-            box_shadow,
-        };
+        let transition = style.transition.filter(|_| !style.is_added());
+        let mut targets = Targets::new(target_components);
         for (index, resolved) in scratch.iter().enumerate() {
-            if let Some(value) = *resolved {
-                write_slot(Slot::ALL[index], value, &mut targets);
+            let Some(value) = *resolved else { continue };
+            let slot = Slot::ALL[index];
+
+            if let Some(transition) = transition.as_ref()
+                && transition.covers(slot)
+                && let Some(tweens) = tweens.as_deref_mut()
+                && let Some(current) = read_slot(slot, &targets)
+            {
+                // An in-flight tween's sample beats the component's value:
+                // the driver has not written this frame's sample yet.
+                let from = tweens
+                    .get(slot)
+                    .map(|tween| tween.sample(transition))
+                    .unwrap_or(current);
+                if from == value {
+                    tweens.retire(slot);
+                } else {
+                    tweens.upsert(Tween::new(slot, from, value));
+                }
+                continue;
             }
+
+            write_slot(slot, value, &mut targets);
         }
+    }
+}
+
+/// Advances every in-flight tween and writes what it currently reads.
+///
+/// Runs in [`TailwindSystems::Transition`], after the cascade has decided what
+/// is travelling where.
+///
+/// This is the one system in the crate with no `Changed` filter — a tween moves
+/// because time passed, not because anything was written — so the first thing
+/// it does per entity is bail out on an empty tween list. That is the
+/// overwhelmingly common case: an entity is only in flight for the length of
+/// one transition after a state change.
+///
+/// `Time` is optional so that a bare `App` with no `TimePlugin` (or a `World`
+/// in a test that has not inserted one) does not fail parameter validation.
+/// Without it nothing advances.
+pub fn drive_transitions(
+    time: Option<Res<Time>>,
+    mut query: Query<(&TwStyle, &mut Tweens, TargetsQuery)>,
+) {
+    let Some(time) = time else { return };
+    let delta = time.delta_secs();
+
+    for (style, mut tweens, target_components) in &mut query {
+        if tweens.is_empty() {
+            continue;
+        }
+        let Some(transition) = style.transition else {
+            // The style lost its transition mid-flight. Whatever was travelling
+            // has nothing to travel under; the next cascade writes it directly.
+            tweens.clear();
+            continue;
+        };
+
+        // Nothing filters on `Changed<Tweens>`, and marking it every frame of
+        // every tween is exactly the churn the guarded writes below avoid.
+        let tweens = tweens.bypass_change_detection();
+        let mut targets = Targets::new(target_components);
+        for tween in tweens.iter_mut() {
+            tween.elapsed += delta;
+            // The last frame writes the target itself rather than a sample of
+            // it: interpolation at t = 1 is not bit-exact for every value kind,
+            // and a transition that ends a hair short of the value the class
+            // named would leave the next state change with nothing to compare.
+            let value = if tween.finished(&transition) {
+                tween.to
+            } else {
+                tween.sample(&transition)
+            };
+            write_slot(tween.slot, value, &mut targets);
+        }
+        tweens.retire_finished(&transition);
     }
 }
 

@@ -96,10 +96,11 @@ pub fn split(class: &str) -> Result<(Option<Variant>, &str), String> {
     {
         return Err(reject_prefix(&class[..=end], class));
     }
-    let Some((prefix, utility)) = class.split_once(':') else {
+    let Some(colon) = separator(class) else {
         return Ok((None, class));
     };
-    if utility.contains(':') {
+    let (prefix, utility) = (&class[..colon], &class[colon + 1..]);
+    if separator(utility).is_some() {
         return Err(format!(
             "unsupported class `{class}`: variants cannot be stacked; \
              apply at most one of {}",
@@ -115,6 +116,25 @@ pub fn split(class: &str) -> Result<(Option<Variant>, &str), String> {
         Some(variant) => Ok((Some(variant), utility)),
         None => Err(reject_prefix(prefix, class)),
     }
+}
+
+/// The byte offset of the colon that separates a variant from its utility, if
+/// there is one.
+///
+/// Only a colon at bracket depth zero separates anything. An arbitrary value is
+/// a slice of CSS, and CSS is full of colons — `ease-[bevy:SmoothStep]` and
+/// `bg-[url(https://…)]` both carry one that means nothing to the grammar here.
+fn separator(class: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, character) in class.char_indices() {
+        match character {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => return Some(offset),
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Why a prefix that is not one of the five is not one of the five.
@@ -251,6 +271,23 @@ mod tests {
         // A colon is the only thing that starts a variant, so hyphenated
         // class names are never mistaken for one.
         assert_eq!(split("hover-bg-red-500").unwrap().0, None);
+    }
+
+    /// A colon inside an arbitrary value is part of the value.
+    #[test]
+    fn brackets_hide_their_colons() {
+        assert_eq!(
+            split("ease-[bevy:SmoothStep]").unwrap(),
+            (None, "ease-[bevy:SmoothStep]")
+        );
+        assert_eq!(
+            split("hover:ease-[bevy:SmoothStep]").unwrap(),
+            (Some(Variant::Hover), "ease-[bevy:SmoothStep]"),
+            "and a real prefix in front of one still parses"
+        );
+        // Which is not a licence to stack: the second *separator* is what is
+        // rejected, not the second colon.
+        assert!(split("hover:focus:ease-[bevy:SmoothStep]").is_err());
     }
 
     #[test]

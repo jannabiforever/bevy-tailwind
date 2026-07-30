@@ -8,6 +8,7 @@ use quote::{format_ident, quote};
 
 use crate::color::{ColorKind, ColorValue};
 use crate::shadow::{BoxShadowScale, TextShadowScale, box_shadow_tokens, text_shadow_tokens};
+use crate::transition::{Easing, TransitionProps};
 use crate::value::Value;
 use crate::values::Length;
 
@@ -139,6 +140,16 @@ pub struct Styles {
     pub outline_width: Option<Value>,
     pub outline_offset: Option<Value>,
     pub outline_color: Option<Value>,
+    /// Which property groups `transition-*` puts in motion. `None` means no
+    /// `transition-*` class was named at all, which is not the same as
+    /// [`TransitionProps::None`] — see [`crate::transition::check`].
+    pub transition: Option<TransitionProps>,
+    /// `duration-*`, in seconds.
+    pub duration: Option<f32>,
+    /// `delay-*`, in seconds.
+    pub delay: Option<f32>,
+    /// `ease-*`.
+    pub easing: Option<Easing>,
 }
 
 impl Styles {

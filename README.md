@@ -25,8 +25,9 @@ plain Bevy component bundle — no runtime parsing and no stylesheet assets. The
 example above expands to ordinary `Node`, `BackgroundColor`, `BorderColor`,
 `TextFont`, `TextLayout`, and `TextColor` values, exactly as if you had written
 them out by hand. State variants (`hover:`, `active:`, `focus:`,
-`focus-visible:`, `focus-within:`) add one component of `&'static` lookup tables
-and two change-gated systems; everything else needs no systems at all.
+`focus-visible:`, `focus-within:`) and transitions (`transition-*`) add one
+component of `&'static` lookup tables and a short `PostUpdate` chain;
+everything else needs no systems at all.
 
 Misspell a class and your code doesn't compile:
 
@@ -71,7 +72,7 @@ component, or `()` for an empty string):
 | 9 | `BoxShadow` | `shadow-*` |
 | 10 | `TextShadow` | `text-shadow-*` |
 | 11 | `Outline` | `outline-*` |
-| 12 | `TwStyle` | `hover:*`, `active:*`, `focus*:*` — the baked state-variant tables |
+| 12 | `TwStyle` | `hover:*`, `active:*`, `focus*:*`, `transition-*` — the baked state-variant tables and transition timing |
 
 The order is a stable part of the API — components added in future releases are
 **appended**, never inserted — so destructuring the tuple by position keeps
@@ -500,6 +501,102 @@ fn the_button_lights_up() {
 `TwStyle` supplies `Interaction` and `TwState` through `#[require]`, so the
 spawn above is all the setup there is.
 
+### Transitions
+
+| Utility | Means |
+|---------|-------|
+| `transition-colors` | background, border, text and outline **colors** travel — the v1 property list |
+| `transition` | colors, opacity, shadows and transforms; of those, only colors have slots today |
+| `transition-all` | the above **plus** border widths, corner radii and outline metrics |
+| `transition-opacity` `transition-shadow` | parse and cover nothing yet (no opacity concept in Bevy; shadow stacks own a `Vec`) |
+| `transition-none` | emits no transition at all — every change is a write |
+| `duration-200` `duration-[0.25s]` `duration-initial` | how long the travel takes; bare values are milliseconds |
+| `delay-75` `delay-[80ms]` | how long the old value is held first |
+| `ease-linear` `ease-in` `ease-out` `ease-in-out` `ease-initial` | Tailwind's curves, exactly |
+| `ease-[cubic-bezier(0.68,-0.55,0.27,1.55)]` | any CSS cubic-bezier |
+| `ease-[bevy:BackOut]` | *extension* — any fieldless `bevy::math::curve::EaseFunction` variant |
+
+```rust
+use bevy_tailwind::tailwind;
+
+let _ = tailwind!(
+    "px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-600 \
+     transition-colors duration-200 ease-out"
+);
+```
+
+Naming any one of the four sets all four: the unnamed ones come from Tailwind's
+defaults, 150ms and `ease-in-out`. Naming *only* the timing is a compile error,
+because `duration-200` with no `transition-*` sets a duration on a property list
+of `none` — legal upstream, and completely inert. Add `transition-colors`, or
+`transition-none` if you meant it.
+
+There is no fixed duration scale: Tailwind v4 takes any positive integer of
+milliseconds, and the numbers its editor plugin suggests are only suggestions.
+
+The curves are **exact**, not approximated. Bevy ships 39 easing functions and
+none of them is a cubic-bezier; the closest one to Tailwind's default
+`ease-in-out` is off by 0.28 of the value range, which reads as a different
+animation. So the macro precomputes the bezier's polynomial coefficients — a
+`CubicSegment`'s `coeff` field is public — and the expansion is a constant. A
+test checks those coefficients against Bevy's own `new_bezier_easing`, bit for
+bit.
+
+Everything rides in the `TwStyle` that variants already emit, so transitions add
+no component to the tuple. In-flight tween state arrives through `#[require]`.
+
+#### What travels, and what does not
+
+A slot travels when the property list covers its group **and** its value can be
+interpolated. Two cannot: `BoxShadow` holds a layer stack with no meaningful
+midpoint and an allocating write, and `ZIndex` is a discrete integer whose
+interpolation would re-sort the UI every frame for no visible gain.
+
+`transition-transform` is a compile error rather than a silent no-op: it needs
+`scale-*` / `rotate-*` / `translate-*` utilities, which this crate does not have
+yet. `transition-discrete` and `transition-normal` are rejected too — CSS's
+`transition-behavior` is about interpolating discrete properties, which has no
+Bevy equivalent.
+
+Prefer `transition-colors` to `transition-all`. Colors live in paint components
+that layout never reads, so a color tween costs one guarded write per frame.
+`transition-all` reaches border widths and corner radii, which live in `Node` —
+and Bevy re-uploads a changed `Node` to Taffy, so a 300ms width tween re-runs
+layout for that subtree on every one of its ~18 frames.
+
+#### Behaviours worth knowing before you meet them
+
+- **Lengths in different units snap.** `Val` interpolates within one unit only,
+  so `rounded-lg hover:rounded-[50%]` jumps on the first frame instead of
+  travelling. That is Bevy's `TryStableInterpolate` contract, and its own
+  documentation names snapping as the intended response — a `Px`-to-`Percent`
+  midpoint does not exist without a layout pass.
+- **Fading in from nothing keeps its hue.** Every paint slot reverts to
+  transparent, so `hover:bg-red-500` with no background of its own starts from
+  `transparent`. Interpolating that channel-wise would fade through *black* and
+  put a grey smudge halfway. As CSS does, the transparent end takes the other
+  end's color and only the alpha travels.
+- **Nothing travels on the frame an entity spawns.** A transition describes how
+  a value *changes*, and an entity's first style is not a change. Same rule as
+  CSS, and without it every styled node would fade in from Bevy's component
+  defaults.
+- **Reversing restarts the clock.** Leaving a hover 10% into a 200ms transition
+  takes another 200ms to travel that 10% back — it starts from the color on
+  screen, so there is no jump, but CSS's shortened reverse is not implemented.
+- **Ownership now lasts the length of the transition.** A travelling slot is
+  written every frame, so a write of your own into it is overwritten for the
+  whole duration rather than until the next state change.
+- **No per-property lists.** One duration, one delay and one curve per entity,
+  which is all Tailwind exposes too.
+
+Transitions are per-entity, so `hover:transition-colors` is a compile error:
+`transition-*`, `duration-*`, `delay-*` and `ease-*` go in the base classes.
+
+Testing one headlessly needs a `Time` to advance — `world.init_resource::<Time>()`
+then `time.advance_by(..)` between `schedule.run(..)` calls, with
+`drive_transitions` chained after `apply_tw_style`. `tests/transitions.rs` is
+written that way throughout.
+
 ## Values
 
 - **Spacing scale** is Tailwind's: one unit = 4px (`p-4` = 16px), `p-px` = 1px,
@@ -524,7 +621,9 @@ spawn above is all the setup there is.
   [State variants](#state-variants) for the list and the reason for each.
 - Stacked variants (`hover:focus:`), `group-*:` / `peer-*:`, arbitrary variants
   (`[&:hover]:`) and responsive breakpoints (`md:`).
-- Gradients, transitions, and animations.
+- Gradients, and keyframe animations (`animate-spin`, `animate-pulse`, …).
+- `transition-transform` (no transform utilities yet), `transition-discrete`,
+  and per-property transition lists — see [Transitions](#transitions).
 - Arbitrary shadows (`shadow-[0_2px_4px_rgba(0,0,0,0.3)]`) — the scale only.
 - Font families (`font-sans`) — fonts are assets in Bevy.
 - `w-min`/`w-max`/`w-fit` — Bevy's `Val` has no content-based sizing.

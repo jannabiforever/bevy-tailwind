@@ -6,8 +6,8 @@
 //! expressible in a `const` expression — that is why every value here is
 //! `Copy` and every constructor is `const`.
 
-use bevy::color::{Color, Srgba};
-use bevy::math::{Rot2, Vec2};
+use bevy::color::{Alpha, Color, Mix, Srgba};
+use bevy::math::{Rot2, StableInterpolate, TryStableInterpolate, Vec2};
 use bevy::ui::{ShadowStyle, Val};
 
 /// One independently overridable style property.
@@ -149,6 +149,22 @@ impl Slot {
         }
     }
 
+    /// Whether a change to this slot can travel rather than jump.
+    ///
+    /// Two slots cannot, and each for its own reason:
+    ///
+    /// - [`Slot::BoxShadow`] holds a layer *stack*. Two stacks of different
+    ///   lengths have no meaningful midpoint, and writing one allocates — so
+    ///   `transition-shadow` names the group and then changes nothing.
+    /// - [`Slot::ZIndex`] is a discrete integer. Interpolating it would write a
+    ///   different stacking order every frame of the tween, re-running Bevy's
+    ///   stack pass for no visible gain.
+    ///
+    /// Everything else goes through [`SlotValue::lerp`].
+    pub const fn is_lerpable(self) -> bool {
+        !matches!(self, Slot::BoxShadow | Slot::ZIndex)
+    }
+
     /// The value a slot reverts to when nothing sets it.
     ///
     /// This is the entire revert mechanism: the macro pads [`TwStyle::base`]
@@ -230,6 +246,69 @@ pub enum SlotValue {
     Shadow(&'static [ShadowStyle]),
 }
 
+impl SlotValue {
+    /// Interpolates between two slot values — the one place in the crate where
+    /// anything is interpolated at all.
+    ///
+    /// Each arm delegates to Bevy's own primitive, so the results match what
+    /// the rest of the engine would produce:
+    ///
+    /// - **Colors** go through `TryStableInterpolate`, which interpolates
+    ///   within one color space and refuses across two. Every color the macro
+    ///   emits is sRGB, and channel-wise sRGB interpolation is what CSS does
+    ///   for `rgb()` colors, so the common path is both fast and faithful. The
+    ///   fallback for a hand-written color in another space is `Mix`, which
+    ///   converts into the left-hand space rather than failing.
+    /// - **Lengths** interpolate within one unit and **snap** across two:
+    ///   `Px(0)` to `Percent(50)` has no meaningful midpoint without a layout
+    ///   pass, and `TryStableInterpolate`'s own documentation names snapping as
+    ///   the intended response.
+    /// - **Scalars, pairs and rotations** always interpolate; rotations take
+    ///   the shortest arc.
+    /// - **Shadow stacks** cannot be interpolated at all, which is why
+    ///   [`Slot::is_lerpable`] keeps them out of a tween in the first place.
+    ///
+    /// # Transparent endpoints
+    ///
+    /// A fully transparent color has no meaningful *hue*, and every paint slot
+    /// pads to one ([`Slot::default_value`]) — so `hover:bg-red-500` over no
+    /// background at all would fade from transparent **black**, darkening the
+    /// midpoint into a grey smudge. CSS solves this by interpolating
+    /// premultiplied, which comes to the same thing as giving the transparent
+    /// end the other end's color; that is what happens here.
+    pub fn lerp(from: Self, to: Self, t: f32) -> Self {
+        match (from, to) {
+            (SlotValue::Color(from), SlotValue::Color(to)) => {
+                let (from, to) = match (from.alpha() <= 0.0, to.alpha() <= 0.0) {
+                    (true, false) => (to.with_alpha(0.0), to),
+                    (false, true) => (from, from.with_alpha(0.0)),
+                    _ => (from, to),
+                };
+                SlotValue::Color(
+                    from.try_interpolate_stable(&to, t)
+                        .unwrap_or_else(|_| from.mix(&to, t)),
+                )
+            }
+            (SlotValue::Val(from), SlotValue::Val(to)) => {
+                SlotValue::Val(from.try_interpolate_stable(&to, t).unwrap_or(to))
+            }
+            (SlotValue::F32(from), SlotValue::F32(to)) => {
+                SlotValue::F32(from.interpolate_stable(&to, t))
+            }
+            (SlotValue::Vec2(from), SlotValue::Vec2(to)) => {
+                SlotValue::Vec2(from.interpolate_stable(&to, t))
+            }
+            (SlotValue::Rot2(from), SlotValue::Rot2(to)) => {
+                SlotValue::Rot2(from.interpolate_stable(&to, t))
+            }
+            // Two different kinds, or a shadow stack: there is nothing between
+            // them to find. The macro pairs every slot with a value of its own
+            // kind, so only a hand-built style reaches this.
+            _ => to,
+        }
+    }
+}
+
 /// One slot assignment: what the macro bakes and what the runtime replays.
 pub type Set = (Slot, SlotValue);
 
@@ -255,6 +334,11 @@ impl PropMask {
     pub const TRANSFORM: Self = Self(1 << 3);
     /// Everything that moves the layout: widths, radii, offsets, z-index.
     pub const LAYOUT: Self = Self(1 << 4);
+    /// Bare `transition`'s property list: everything paint-like, and nothing
+    /// that moves the layout. Upstream's list is the same shape — it names
+    /// colors, opacity, shadows and transforms, but no width, padding or
+    /// border-width — so a bare `transition` never triggers a layout pass.
+    pub const DEFAULT: Self = Self(0b0000_1111);
     /// Every group at once.
     pub const ALL: Self = Self(0b0001_1111);
 
@@ -289,6 +373,8 @@ impl core::ops::BitOr for PropMask {
 
 #[cfg(test)]
 mod tests {
+    use bevy::color::palettes::tailwind as palette;
+
     use super::*;
 
     #[test]
@@ -374,6 +460,115 @@ mod tests {
                 "{slot:?} reports a group outside PropMask::ALL"
             );
         }
+    }
+
+    /// The two exceptions carry the whole of `transition-shadow` and the
+    /// z-index half of `transition-all`, so they are pinned by name.
+    #[test]
+    fn only_the_stack_and_the_z_index_refuse_to_interpolate() {
+        for slot in Slot::ALL {
+            assert_eq!(
+                slot.is_lerpable(),
+                !matches!(slot, Slot::BoxShadow | Slot::ZIndex),
+                "{slot:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn colors_interpolate_channel_wise_in_srgb() {
+        let from = SlotValue::Color(Color::Srgba(Srgba::new(0.0, 0.0, 0.0, 1.0)));
+        let to = SlotValue::Color(Color::Srgba(Srgba::new(1.0, 0.5, 0.0, 1.0)));
+        let SlotValue::Color(Color::Srgba(mid)) = SlotValue::lerp(from, to, 0.5) else {
+            panic!("a tween between two sRGB colors must stay in sRGB")
+        };
+        assert_eq!(mid.red, 0.5);
+        assert_eq!(mid.green, 0.25);
+        assert_eq!(mid.alpha, 1.0);
+        assert_eq!(SlotValue::lerp(from, to, 0.0), from);
+        assert_eq!(SlotValue::lerp(from, to, 1.0), to);
+    }
+
+    /// Colors from two spaces cannot be interpolated fallibly, and dropping the
+    /// tween there would be a visible snap — so `Mix` converts instead.
+    #[test]
+    fn a_cross_space_color_falls_back_to_mixing() {
+        // `Color::WHITE` is a `LinearRgba` constant; the macro never emits one,
+        // but a hand-written style can.
+        let from = SlotValue::Color(Color::WHITE);
+        let to = SlotValue::Color(Color::Srgba(palette::SLATE_700));
+        let SlotValue::Color(mid) = SlotValue::lerp(from, to, 0.5) else {
+            panic!()
+        };
+        assert!(
+            matches!(mid, Color::LinearRgba(_)),
+            "mixing keeps the left-hand space: {mid:?}"
+        );
+        assert_ne!(mid, Color::WHITE, "and it did move");
+    }
+
+    /// The reason this matters: every paint slot pads to *transparent*, so the
+    /// first `hover:bg-*` on an unpainted node starts here.
+    #[test]
+    fn a_transparent_endpoint_adopts_the_other_ends_color() {
+        let clear = SlotValue::Color(Color::Srgba(Srgba::NONE));
+        let red = SlotValue::Color(Color::Srgba(palette::RED_500));
+        let SlotValue::Color(Color::Srgba(mid)) = SlotValue::lerp(clear, red, 0.5) else {
+            panic!()
+        };
+        assert_eq!(mid.red, palette::RED_500.red, "no fade through black");
+        assert_eq!(mid.alpha, 0.5 * palette::RED_500.alpha);
+        // And the same on the way out, which is what reverting looks like.
+        let SlotValue::Color(Color::Srgba(mid)) = SlotValue::lerp(red, clear, 0.5) else {
+            panic!()
+        };
+        assert_eq!(mid.red, palette::RED_500.red);
+        assert_eq!(mid.alpha, 0.5 * palette::RED_500.alpha);
+    }
+
+    #[test]
+    fn lengths_interpolate_within_a_unit_and_snap_across_two() {
+        let px = |v| SlotValue::Val(Val::Px(v));
+        assert_eq!(SlotValue::lerp(px(0.), px(10.), 0.5), px(5.));
+        assert_eq!(
+            SlotValue::lerp(px(0.), SlotValue::Val(Val::Percent(50.)), 0.25),
+            SlotValue::Val(Val::Percent(50.)),
+            "a unit mismatch snaps to the target rather than stalling"
+        );
+    }
+
+    #[test]
+    fn scalars_pairs_and_rotations_always_interpolate() {
+        assert_eq!(
+            SlotValue::lerp(SlotValue::F32(0.), SlotValue::F32(4.), 0.25),
+            SlotValue::F32(1.)
+        );
+        assert_eq!(
+            SlotValue::lerp(
+                SlotValue::Vec2(Vec2::ZERO),
+                SlotValue::Vec2(Vec2::splat(2.)),
+                0.5
+            ),
+            SlotValue::Vec2(Vec2::splat(1.))
+        );
+        let SlotValue::Rot2(mid) = SlotValue::lerp(
+            SlotValue::Rot2(Rot2::IDENTITY),
+            SlotValue::Rot2(Rot2::degrees(90.)),
+            0.5,
+        ) else {
+            panic!()
+        };
+        assert!((mid.as_degrees() - 45.).abs() < 1e-3, "{mid:?}");
+    }
+
+    /// A shadow stack has no midpoint, and neither do two values of different
+    /// kinds. Both land on the target rather than panicking.
+    #[test]
+    fn values_with_no_midpoint_land_on_the_target() {
+        let empty = SlotValue::Shadow(&[]);
+        let px = SlotValue::Val(Val::Px(4.));
+        assert_eq!(SlotValue::lerp(empty, px, 0.5), px);
+        assert_eq!(SlotValue::lerp(px, empty, 0.5), empty);
     }
 
     #[test]

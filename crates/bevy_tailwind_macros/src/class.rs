@@ -4,6 +4,7 @@
 use crate::color::{ColorKind, ColorValue, parse_color};
 use crate::shadow::{set_bare_box_shadow, try_shadow};
 use crate::style::{NodeProp, Styles};
+use crate::transition::try_transition;
 use crate::value::{FontSize, Value};
 use crate::values::{
     Length, LengthOpts, ScreenAxis, arbitrary, parse_css_length, parse_length, parse_number,
@@ -167,6 +168,21 @@ pub const KNOWN_EXACT: &[&str] = &[
     "text-shadow-md",
     "text-shadow-lg",
     "text-shadow-none",
+    // Family-dispatched as well, and listed for the same reason. Note the
+    // absence of `transition-transform`: it is rejected with a reason, and
+    // suggesting it would be suggesting a compile error.
+    "transition",
+    "transition-all",
+    "transition-colors",
+    "transition-opacity",
+    "transition-shadow",
+    "transition-none",
+    "duration-initial",
+    "ease-linear",
+    "ease-in",
+    "ease-out",
+    "ease-in-out",
+    "ease-initial",
     "italic",
     "not-italic",
     "font-thin",
@@ -415,6 +431,13 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
     // the `text-` handler further down. Both collisions fail as a misleading
     // "invalid value" rather than as a missing feature.
     if let Some(result) = try_shadow(s, class) {
+        return result;
+    }
+
+    // The transition families collide with nothing, but they are grouped with
+    // the interceptor above because they too are whole families dispatched from
+    // one module rather than one prefix at a time.
+    if let Some(result) = try_transition(s, class) {
         return result;
     }
 

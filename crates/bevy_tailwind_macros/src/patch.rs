@@ -25,6 +25,7 @@ use crate::color::{ColorKind, ColorValue};
 use crate::krate;
 use crate::slot::{self, Slot, SlotExpr};
 use crate::style::Styles;
+use crate::transition;
 use crate::value::Value;
 use crate::values::Length;
 use crate::variant::{VARIANT_COUNT, Variant};
@@ -33,18 +34,29 @@ use crate::variant::{VARIANT_COUNT, Variant};
 /// exactly as they do in the base accumulator.
 pub type VariantSets = BTreeMap<Slot, SlotExpr>;
 
-/// Emits `TwStyle`, or `None` when the class string used no variant.
+/// Emits `TwStyle`, or `None` when the class string used neither a variant nor
+/// a transition.
 ///
-/// A class string with no variants must expand byte-identically to what it
-/// expanded to before variants existed, which is what the `None` here buys.
+/// A class string with no variants and no transition must expand
+/// byte-identically to what it expanded to before either existed, which is what
+/// the `None` here buys.
 pub fn tw_style_tokens(
     base: &Styles,
     variants: &[VariantSets; VARIANT_COUNT],
 ) -> Option<TokenStream> {
-    if variants.iter().all(BTreeMap::is_empty) {
+    // A transition with no variants has nothing to travel *between* today, but
+    // it is still emitted: it costs one `Option` in a component that is already
+    // there, and dropping it would make adding a `hover:` later change more
+    // than the hover.
+    //
+    // Decided before the crate path is resolved, because resolving it reads the
+    // caller's manifest — a cost no class string should pay for a component it
+    // is not going to emit.
+    if variants.iter().all(BTreeMap::is_empty) && !transition::emits(base) {
         return None;
     }
     let krate = krate::bevy_tailwind();
+    let transition = transition::tokens(base, &krate);
 
     // Invariant 1: the base covers every slot any variant can touch.
     let union: BTreeSet<Slot> = variants
@@ -92,11 +104,16 @@ pub fn tw_style_tokens(
         slots.push(quote!(::core::option::Option::Some(#name)));
     }
 
+    let transition = match transition {
+        Some(transition) => quote!(::core::option::Option::Some(#transition)),
+        None => quote!(::core::option::Option::None),
+    };
     Some(quote!({
         #(#tables)*
         #krate::TwStyle {
             base: #base_name,
             variants: [#(#slots),*],
+            transition: #transition,
         }
     }))
 }

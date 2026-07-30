@@ -5,6 +5,7 @@ use bevy::ui::Interaction;
 
 use crate::slot::Set;
 use crate::state::{TwState, VARIANT_COUNT};
+use crate::tween::{Transition, Tweens};
 
 /// The baked style tables for one entity.
 ///
@@ -40,7 +41,7 @@ use crate::state::{TwState, VARIANT_COUNT};
 /// state change and is then overwritten by the cascade. Slots no class names
 /// are never touched.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
-#[require(Interaction, TwState)]
+#[require(Interaction, TwState, Tweens)]
 pub struct TwStyle {
     /// The style with no variant active, total over the slot union.
     pub base: &'static [Set],
@@ -48,13 +49,17 @@ pub struct TwStyle {
     /// [`VariantIdx::index`](crate::VariantIdx::index). `None` means the
     /// variant never writes anything on this entity.
     pub variants: [Option<&'static [Set]>; VARIANT_COUNT],
+    /// How the slots this style names travel when they change, from
+    /// `transition-*` / `duration-*` / `delay-*` / `ease-*`. `None` — which is
+    /// also what `transition-none` means — writes every change immediately.
+    pub transition: Option<Transition>,
 }
 
 impl TwStyle {
     /// A `variants` table in which no variant writes anything.
     pub const NO_VARIANTS: [Option<&'static [Set]>; VARIANT_COUNT] = [None; VARIANT_COUNT];
 
-    /// Builds a style from its two tables.
+    /// Builds a style from its two tables, with changes applied immediately.
     ///
     /// The caller owes the invariants described on [`TwStyle`]: `base` total
     /// over the slot union, `variants` sparse.
@@ -62,7 +67,20 @@ impl TwStyle {
         base: &'static [Set],
         variants: [Option<&'static [Set]>; VARIANT_COUNT],
     ) -> Self {
-        Self { base, variants }
+        Self {
+            base,
+            variants,
+            transition: None,
+        }
+    }
+
+    /// The same style, with its changes travelling under `transition`.
+    pub const fn with_transition(self, transition: Transition) -> Self {
+        Self {
+            base: self.base,
+            variants: self.variants,
+            transition: Some(transition),
+        }
     }
 }
 
@@ -96,12 +114,19 @@ mod tests {
         const STYLE: TwStyle = TwStyle {
             base: BASE,
             variants: [None, Some(HOVER), None, None, None],
+            transition: Some(Transition::DEFAULT),
         };
         assert_eq!(STYLE.base.len(), 2);
         assert_eq!(STYLE.variants[VariantIdx::Hover.index()], Some(HOVER));
         assert_eq!(STYLE.variants[VariantIdx::Active.index()], None);
         const VIA_NEW: TwStyle = TwStyle::new(BASE, TwStyle::NO_VARIANTS);
         assert_eq!(VIA_NEW.variants, TwStyle::NO_VARIANTS);
+        assert_eq!(
+            VIA_NEW.transition, None,
+            "a style transitions nothing by default"
+        );
+        const TWEENED: TwStyle = VIA_NEW.with_transition(Transition::DEFAULT);
+        assert_eq!(TWEENED.transition, Some(Transition::DEFAULT));
     }
 
     #[test]
@@ -119,6 +144,10 @@ mod tests {
             "TwStyle must supply the Interaction that ui_focus_system writes"
         );
         assert_eq!(world.get::<TwState>(entity), Some(&TwState::EMPTY));
+        assert!(
+            world.get::<Tweens>(entity).is_some_and(Tweens::is_empty),
+            "and the in-flight tween list a transition needs"
+        );
     }
 
     /// Padding a slot the base never mentions is how a variant reverts.
