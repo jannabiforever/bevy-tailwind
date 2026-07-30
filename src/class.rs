@@ -1,0 +1,866 @@
+//! The class dispatcher: maps a single Tailwind utility class onto
+//! [`Styles`].
+
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+
+use crate::color::parse_color;
+use crate::style::{NodeProp, Styles};
+use crate::values::{
+    Length, LengthOpts, ScreenAxis, arbitrary, parse_css_length, parse_length, parse_number,
+};
+
+use NodeProp::*;
+
+const MARGIN_ALL: &[NodeProp] = &[MarginLeft, MarginRight, MarginTop, MarginBottom];
+const PADDING_ALL: &[NodeProp] = &[PaddingLeft, PaddingRight, PaddingTop, PaddingBottom];
+const BORDER_ALL: &[NodeProp] = &[BorderLeft, BorderRight, BorderTop, BorderBottom];
+const INSET_ALL: &[NodeProp] = &[Left, Right, Top, Bottom];
+const RADIUS_ALL: &[NodeProp] = &[
+    RadiusTopLeft,
+    RadiusTopRight,
+    RadiusBottomRight,
+    RadiusBottomLeft,
+];
+
+/// Applies one utility class to `styles`, or explains why it can't.
+pub fn apply_class(styles: &mut Styles, class: &str) -> Result<(), String> {
+    if let Some(rest) = class.strip_prefix('-') {
+        return apply_negative(styles, rest, class);
+    }
+    if try_exact(styles, class) {
+        return Ok(());
+    }
+    try_family(styles, class)
+}
+
+fn ui(ty: &str, variant: &str) -> TokenStream {
+    let ty = format_ident!("{ty}");
+    let variant = format_ident!("{variant}");
+    quote!(::bevy::ui::#ty::#variant)
+}
+
+fn px(value: f32) -> TokenStream {
+    Length::Px(value).to_val_tokens()
+}
+
+fn f32_tokens(value: f32) -> TokenStream {
+    quote!(#value)
+}
+
+/// Every fixed-name class. Kept in sync with [`try_exact`] (checked by a
+/// unit test) and used for typo suggestions.
+pub const KNOWN_EXACT: &[&str] = &[
+    "flex",
+    "grid",
+    "block",
+    "hidden",
+    "relative",
+    "absolute",
+    "visible",
+    "invisible",
+    "box-border",
+    "box-content",
+    "flex-row",
+    "flex-row-reverse",
+    "flex-col",
+    "flex-col-reverse",
+    "flex-wrap",
+    "flex-wrap-reverse",
+    "flex-nowrap",
+    "flex-1",
+    "flex-auto",
+    "flex-initial",
+    "flex-none",
+    "grow",
+    "grow-0",
+    "shrink",
+    "shrink-0",
+    "justify-normal",
+    "justify-start",
+    "justify-end",
+    "justify-center",
+    "justify-between",
+    "justify-around",
+    "justify-evenly",
+    "justify-stretch",
+    "items-start",
+    "items-end",
+    "items-center",
+    "items-baseline",
+    "items-stretch",
+    "content-normal",
+    "content-start",
+    "content-end",
+    "content-center",
+    "content-between",
+    "content-around",
+    "content-evenly",
+    "content-stretch",
+    "self-auto",
+    "self-start",
+    "self-end",
+    "self-center",
+    "self-stretch",
+    "self-baseline",
+    "justify-items-normal",
+    "justify-items-start",
+    "justify-items-end",
+    "justify-items-center",
+    "justify-items-stretch",
+    "justify-self-auto",
+    "justify-self-start",
+    "justify-self-end",
+    "justify-self-center",
+    "justify-self-stretch",
+    "place-content-center",
+    "place-content-start",
+    "place-content-end",
+    "place-content-between",
+    "place-content-around",
+    "place-content-evenly",
+    "place-content-stretch",
+    "place-items-start",
+    "place-items-end",
+    "place-items-center",
+    "place-items-baseline",
+    "place-items-stretch",
+    "place-self-auto",
+    "place-self-start",
+    "place-self-end",
+    "place-self-center",
+    "place-self-stretch",
+    "grid-flow-row",
+    "grid-flow-col",
+    "grid-flow-dense",
+    "grid-flow-row-dense",
+    "grid-flow-col-dense",
+    "aspect-square",
+    "aspect-video",
+    "aspect-auto",
+    "border",
+    "rounded",
+    "italic",
+    "not-italic",
+    "font-thin",
+    "font-extralight",
+    "font-light",
+    "font-normal",
+    "font-medium",
+    "font-semibold",
+    "font-bold",
+    "font-extrabold",
+    "font-black",
+    "text-left",
+    "text-center",
+    "text-right",
+    "text-justify",
+    "text-start",
+    "text-end",
+];
+
+fn try_exact(s: &mut Styles, class: &str) -> bool {
+    match class {
+        "flex" => s.set(Display, ui("Display", "Flex")),
+        "grid" => s.set(Display, ui("Display", "Grid")),
+        "block" => s.set(Display, ui("Display", "Block")),
+        "hidden" => s.set(Display, ui("Display", "None")),
+
+        "relative" => s.set(PositionType, ui("PositionType", "Relative")),
+        "absolute" => s.set(PositionType, ui("PositionType", "Absolute")),
+
+        "visible" => s.visibility = Some("Visible"),
+        "invisible" => s.visibility = Some("Hidden"),
+
+        "box-border" => s.set(BoxSizing, ui("BoxSizing", "BorderBox")),
+        "box-content" => s.set(BoxSizing, ui("BoxSizing", "ContentBox")),
+
+        "flex-row" => s.set(FlexDirection, ui("FlexDirection", "Row")),
+        "flex-row-reverse" => s.set(FlexDirection, ui("FlexDirection", "RowReverse")),
+        "flex-col" => s.set(FlexDirection, ui("FlexDirection", "Column")),
+        "flex-col-reverse" => s.set(FlexDirection, ui("FlexDirection", "ColumnReverse")),
+
+        "flex-wrap" => s.set(FlexWrap, ui("FlexWrap", "Wrap")),
+        "flex-wrap-reverse" => s.set(FlexWrap, ui("FlexWrap", "WrapReverse")),
+        "flex-nowrap" => s.set(FlexWrap, ui("FlexWrap", "NoWrap")),
+
+        "flex-1" => flex_shorthand(s, 1.0, 1.0, Length::Percent(0.0)),
+        "flex-auto" => flex_shorthand(s, 1.0, 1.0, Length::Auto),
+        "flex-initial" => flex_shorthand(s, 0.0, 1.0, Length::Auto),
+        "flex-none" => flex_shorthand(s, 0.0, 0.0, Length::Auto),
+
+        "grow" => s.set(FlexGrow, f32_tokens(1.0)),
+        "grow-0" => s.set(FlexGrow, f32_tokens(0.0)),
+        "shrink" => s.set(FlexShrink, f32_tokens(1.0)),
+        "shrink-0" => s.set(FlexShrink, f32_tokens(0.0)),
+
+        "justify-normal" => s.set(JustifyContent, ui("JustifyContent", "Default")),
+        "justify-start" => s.set(JustifyContent, ui("JustifyContent", "FlexStart")),
+        "justify-end" => s.set(JustifyContent, ui("JustifyContent", "FlexEnd")),
+        "justify-center" => s.set(JustifyContent, ui("JustifyContent", "Center")),
+        "justify-between" => s.set(JustifyContent, ui("JustifyContent", "SpaceBetween")),
+        "justify-around" => s.set(JustifyContent, ui("JustifyContent", "SpaceAround")),
+        "justify-evenly" => s.set(JustifyContent, ui("JustifyContent", "SpaceEvenly")),
+        "justify-stretch" => s.set(JustifyContent, ui("JustifyContent", "Stretch")),
+
+        "items-start" => s.set(AlignItems, ui("AlignItems", "FlexStart")),
+        "items-end" => s.set(AlignItems, ui("AlignItems", "FlexEnd")),
+        "items-center" => s.set(AlignItems, ui("AlignItems", "Center")),
+        "items-baseline" => s.set(AlignItems, ui("AlignItems", "Baseline")),
+        "items-stretch" => s.set(AlignItems, ui("AlignItems", "Stretch")),
+
+        "content-normal" => s.set(AlignContent, ui("AlignContent", "Default")),
+        "content-start" => s.set(AlignContent, ui("AlignContent", "FlexStart")),
+        "content-end" => s.set(AlignContent, ui("AlignContent", "FlexEnd")),
+        "content-center" => s.set(AlignContent, ui("AlignContent", "Center")),
+        "content-between" => s.set(AlignContent, ui("AlignContent", "SpaceBetween")),
+        "content-around" => s.set(AlignContent, ui("AlignContent", "SpaceAround")),
+        "content-evenly" => s.set(AlignContent, ui("AlignContent", "SpaceEvenly")),
+        "content-stretch" => s.set(AlignContent, ui("AlignContent", "Stretch")),
+
+        "self-auto" => s.set(AlignSelf, ui("AlignSelf", "Auto")),
+        "self-start" => s.set(AlignSelf, ui("AlignSelf", "FlexStart")),
+        "self-end" => s.set(AlignSelf, ui("AlignSelf", "FlexEnd")),
+        "self-center" => s.set(AlignSelf, ui("AlignSelf", "Center")),
+        "self-stretch" => s.set(AlignSelf, ui("AlignSelf", "Stretch")),
+        "self-baseline" => s.set(AlignSelf, ui("AlignSelf", "Baseline")),
+
+        "justify-items-normal" => s.set(JustifyItems, ui("JustifyItems", "Default")),
+        "justify-items-start" => s.set(JustifyItems, ui("JustifyItems", "Start")),
+        "justify-items-end" => s.set(JustifyItems, ui("JustifyItems", "End")),
+        "justify-items-center" => s.set(JustifyItems, ui("JustifyItems", "Center")),
+        "justify-items-stretch" => s.set(JustifyItems, ui("JustifyItems", "Stretch")),
+
+        "justify-self-auto" => s.set(JustifySelf, ui("JustifySelf", "Auto")),
+        "justify-self-start" => s.set(JustifySelf, ui("JustifySelf", "Start")),
+        "justify-self-end" => s.set(JustifySelf, ui("JustifySelf", "End")),
+        "justify-self-center" => s.set(JustifySelf, ui("JustifySelf", "Center")),
+        "justify-self-stretch" => s.set(JustifySelf, ui("JustifySelf", "Stretch")),
+
+        "place-content-center" => place_content(s, "Center"),
+        "place-content-start" => place_content(s, "Start"),
+        "place-content-end" => place_content(s, "End"),
+        "place-content-between" => place_content(s, "SpaceBetween"),
+        "place-content-around" => place_content(s, "SpaceAround"),
+        "place-content-evenly" => place_content(s, "SpaceEvenly"),
+        "place-content-stretch" => place_content(s, "Stretch"),
+
+        "place-items-start" => place_items(s, "Start"),
+        "place-items-end" => place_items(s, "End"),
+        "place-items-center" => place_items(s, "Center"),
+        "place-items-baseline" => place_items(s, "Baseline"),
+        "place-items-stretch" => place_items(s, "Stretch"),
+
+        "place-self-auto" => place_self(s, "Auto"),
+        "place-self-start" => place_self(s, "Start"),
+        "place-self-end" => place_self(s, "End"),
+        "place-self-center" => place_self(s, "Center"),
+        "place-self-stretch" => place_self(s, "Stretch"),
+
+        "grid-flow-row" => s.set(GridAutoFlow, ui("GridAutoFlow", "Row")),
+        "grid-flow-col" => s.set(GridAutoFlow, ui("GridAutoFlow", "Column")),
+        "grid-flow-dense" => s.set(GridAutoFlow, ui("GridAutoFlow", "RowDense")),
+        "grid-flow-row-dense" => s.set(GridAutoFlow, ui("GridAutoFlow", "RowDense")),
+        "grid-flow-col-dense" => s.set(GridAutoFlow, ui("GridAutoFlow", "ColumnDense")),
+
+        "aspect-square" => s.set(AspectRatio, aspect_ratio(1.0)),
+        "aspect-video" => s.set(AspectRatio, aspect_ratio(16.0 / 9.0)),
+        "aspect-auto" => s.set(AspectRatio, quote!(::core::option::Option::None)),
+
+        "border" => s.set_all(BORDER_ALL, px(1.0)),
+        "rounded" => s.set_all(RADIUS_ALL, px(4.0)),
+
+        "italic" => s.font_style = Some("Italic"),
+        "not-italic" => s.font_style = Some("Normal"),
+
+        "font-thin" => s.font_weight = Some("THIN"),
+        "font-extralight" => s.font_weight = Some("EXTRA_LIGHT"),
+        "font-light" => s.font_weight = Some("LIGHT"),
+        "font-normal" => s.font_weight = Some("NORMAL"),
+        "font-medium" => s.font_weight = Some("MEDIUM"),
+        "font-semibold" => s.font_weight = Some("SEMIBOLD"),
+        "font-bold" => s.font_weight = Some("BOLD"),
+        "font-extrabold" => s.font_weight = Some("EXTRA_BOLD"),
+        "font-black" => s.font_weight = Some("BLACK"),
+
+        "text-left" => s.text_justify = Some("Left"),
+        "text-center" => s.text_justify = Some("Center"),
+        "text-right" => s.text_justify = Some("Right"),
+        "text-justify" => s.text_justify = Some("Justified"),
+        "text-start" => s.text_justify = Some("Start"),
+        "text-end" => s.text_justify = Some("End"),
+
+        _ => return false,
+    }
+    true
+}
+
+fn flex_shorthand(s: &mut Styles, grow: f32, shrink: f32, basis: Length) {
+    s.set(FlexGrow, f32_tokens(grow));
+    s.set(FlexShrink, f32_tokens(shrink));
+    s.set(FlexBasis, basis.to_val_tokens());
+}
+
+fn place_content(s: &mut Styles, variant: &str) {
+    s.set(AlignContent, ui("AlignContent", variant));
+    s.set(JustifyContent, ui("JustifyContent", variant));
+}
+
+fn place_items(s: &mut Styles, variant: &str) {
+    s.set(AlignItems, ui("AlignItems", variant));
+    s.set(JustifyItems, ui("JustifyItems", variant));
+}
+
+fn place_self(s: &mut Styles, variant: &str) {
+    s.set(AlignSelf, ui("AlignSelf", variant));
+    s.set(JustifySelf, ui("JustifySelf", variant));
+}
+
+fn aspect_ratio(ratio: f32) -> TokenStream {
+    quote!(::core::option::Option::Some(#ratio))
+}
+
+/// Length-valued utility families: `(prefix, target slots, accepted values)`.
+///
+/// Order matters: longer prefixes must come before their shorter siblings
+/// (`px-` before `p-`, `inset-x-` before `inset-`).
+const LENGTH_FAMILIES: &[(&str, &[NodeProp], LengthOpts)] = &[
+    (
+        "min-w-",
+        &[MinWidth],
+        LengthOpts::SIZE.with_screen(ScreenAxis::X),
+    ),
+    (
+        "min-h-",
+        &[MinHeight],
+        LengthOpts::SIZE.with_screen(ScreenAxis::Y),
+    ),
+    (
+        "max-w-",
+        &[MaxWidth],
+        LengthOpts::SIZE.with_screen(ScreenAxis::X),
+    ),
+    (
+        "max-h-",
+        &[MaxHeight],
+        LengthOpts::SIZE.with_screen(ScreenAxis::Y),
+    ),
+    ("w-", &[Width], LengthOpts::SIZE.with_screen(ScreenAxis::X)),
+    ("h-", &[Height], LengthOpts::SIZE.with_screen(ScreenAxis::Y)),
+    ("size-", &[Width, Height], LengthOpts::SIZE),
+    ("basis-", &[FlexBasis], LengthOpts::SIZE),
+    ("gap-x-", &[ColumnGap], LengthOpts::SPACING),
+    ("gap-y-", &[RowGap], LengthOpts::SPACING),
+    ("gap-", &[RowGap, ColumnGap], LengthOpts::SPACING),
+    ("px-", &[PaddingLeft, PaddingRight], LengthOpts::SPACING),
+    ("py-", &[PaddingTop, PaddingBottom], LengthOpts::SPACING),
+    ("pt-", &[PaddingTop], LengthOpts::SPACING),
+    ("pr-", &[PaddingRight], LengthOpts::SPACING),
+    ("pb-", &[PaddingBottom], LengthOpts::SPACING),
+    ("pl-", &[PaddingLeft], LengthOpts::SPACING),
+    ("p-", PADDING_ALL, LengthOpts::SPACING),
+    ("mx-", &[MarginLeft, MarginRight], LengthOpts::MARGIN),
+    ("my-", &[MarginTop, MarginBottom], LengthOpts::MARGIN),
+    ("mt-", &[MarginTop], LengthOpts::MARGIN),
+    ("mr-", &[MarginRight], LengthOpts::MARGIN),
+    ("mb-", &[MarginBottom], LengthOpts::MARGIN),
+    ("ml-", &[MarginLeft], LengthOpts::MARGIN),
+    ("m-", MARGIN_ALL, LengthOpts::MARGIN),
+    ("inset-x-", &[Left, Right], LengthOpts::INSET),
+    ("inset-y-", &[Top, Bottom], LengthOpts::INSET),
+    ("inset-", INSET_ALL, LengthOpts::INSET),
+    ("top-", &[Top], LengthOpts::INSET),
+    ("right-", &[Right], LengthOpts::INSET),
+    ("bottom-", &[Bottom], LengthOpts::INSET),
+    ("left-", &[Left], LengthOpts::INSET),
+];
+
+fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
+    // Length-valued families.
+    for (prefix, props, opts) in LENGTH_FAMILIES {
+        if let Some(value) = class.strip_prefix(prefix) {
+            return match parse_length(value, *opts) {
+                Some(len) => {
+                    s.set_all(props, len.to_val_tokens());
+                    Ok(())
+                }
+                None => Err(invalid_value(class, value)),
+            };
+        }
+    }
+
+    if let Some(value) = class.strip_prefix("bg-") {
+        return match parse_color(value) {
+            Some(color) => {
+                s.background = Some(color.to_color_tokens());
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
+    }
+
+    if let Some(value) = class.strip_prefix("text-") {
+        return text_value(s, class, value);
+    }
+
+    if class.starts_with("font-") {
+        return Err(format!(
+            "unsupported class `{class}`: only font weights (`font-thin` through `font-black`) \
+             are supported; font families require font assets"
+        ));
+    }
+
+    if let Some(value) = class.strip_prefix("overflow-") {
+        return overflow_value(s, class, value);
+    }
+
+    if let Some(rest) = class.strip_prefix("rounded-") {
+        return rounded_value(s, class, rest);
+    }
+
+    if let Some(rest) = class.strip_prefix("border-") {
+        return border_value(s, class, rest);
+    }
+
+    if let Some(value) = class.strip_prefix("grow-") {
+        return match parse_float(value) {
+            Some(v) => {
+                s.set(FlexGrow, f32_tokens(v));
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
+    }
+    if let Some(value) = class.strip_prefix("shrink-") {
+        return match parse_float(value) {
+            Some(v) => {
+                s.set(FlexShrink, f32_tokens(v));
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
+    }
+
+    if let Some(value) = class.strip_prefix("z-") {
+        return z_value(s, class, value, false);
+    }
+
+    if let Some(value) = class.strip_prefix("aspect-") {
+        return aspect_value(s, class, value);
+    }
+
+    if let Some(value) = class.strip_prefix("grid-cols-") {
+        return match grid_template(value) {
+            Some(tracks) => {
+                s.set(GridTemplateColumns, tracks);
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
+    }
+    if let Some(value) = class.strip_prefix("grid-rows-") {
+        return match grid_template(value) {
+            Some(tracks) => {
+                s.set(GridTemplateRows, tracks);
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
+    }
+
+    if let Some(value) = class.strip_prefix("col-") {
+        return grid_placement_value(&mut s.grid_column, class, value);
+    }
+    if let Some(value) = class.strip_prefix("row-") {
+        return grid_placement_value(&mut s.grid_row, class, value);
+    }
+
+    Err(unknown_class(class))
+}
+
+fn parse_float(value: &str) -> Option<f32> {
+    if let Some(inner) = arbitrary(value) {
+        return parse_number(inner);
+    }
+    parse_number(value)
+}
+
+fn text_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
+    const SIZES: &[(&str, f32)] = &[
+        ("xs", 12.0),
+        ("sm", 14.0),
+        ("base", 16.0),
+        ("lg", 18.0),
+        ("xl", 20.0),
+        ("2xl", 24.0),
+        ("3xl", 30.0),
+        ("4xl", 36.0),
+        ("5xl", 48.0),
+        ("6xl", 60.0),
+        ("7xl", 72.0),
+        ("8xl", 96.0),
+        ("9xl", 128.0),
+    ];
+    if let Some((_, size)) = SIZES.iter().find(|(name, _)| *name == value) {
+        s.font_size = Some(quote!(::bevy::text::FontSize::Px(#size)));
+        return Ok(());
+    }
+    // Arbitrary font sizes: `text-[18px]`, `text-[1.5rem]`, `text-[4vw]`.
+    if let Some(inner) = arbitrary(value)
+        && !inner.starts_with('#')
+    {
+        if let Some(rem) = inner.strip_suffix("rem")
+            && let Some(v) = parse_number(rem)
+        {
+            s.font_size = Some(quote!(::bevy::text::FontSize::Rem(#v)));
+            return Ok(());
+        }
+        let size = match parse_css_length(inner) {
+            Some(Length::Px(v)) => quote!(::bevy::text::FontSize::Px(#v)),
+            Some(Length::Vw(v)) => quote!(::bevy::text::FontSize::Vw(#v)),
+            Some(Length::Vh(v)) => quote!(::bevy::text::FontSize::Vh(#v)),
+            Some(Length::VMin(v)) => quote!(::bevy::text::FontSize::VMin(#v)),
+            Some(Length::VMax(v)) => quote!(::bevy::text::FontSize::VMax(#v)),
+            _ => return Err(invalid_value(class, value)),
+        };
+        s.font_size = Some(size);
+        return Ok(());
+    }
+    match parse_color(value) {
+        Some(color) => {
+            s.text_color = Some(color.to_color_tokens());
+            Ok(())
+        }
+        None => Err(invalid_value(class, value)),
+    }
+}
+
+fn overflow_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
+    let (axes, value): (&[NodeProp], &str) = if let Some(rest) = value.strip_prefix("x-") {
+        (&[OverflowX], rest)
+    } else if let Some(rest) = value.strip_prefix("y-") {
+        (&[OverflowY], rest)
+    } else {
+        (&[OverflowX, OverflowY], value)
+    };
+    let variant = match value {
+        "visible" => "Visible",
+        "hidden" => "Hidden",
+        "clip" => "Clip",
+        // Bevy has no auto overflow; scrolling is the closest behavior.
+        "scroll" | "auto" => "Scroll",
+        _ => return Err(invalid_value(class, value)),
+    };
+    s.set_all(axes, ui("OverflowAxis", variant));
+    Ok(())
+}
+
+fn rounded_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> {
+    let (corners, size): (&[NodeProp], &str) = match rest.split_once('-') {
+        Some((side, size)) => match corner_props(side) {
+            Some(corners) => (corners, size),
+            None => (RADIUS_ALL, rest),
+        },
+        None => match corner_props(rest) {
+            Some(corners) => (corners, ""),
+            None => (RADIUS_ALL, rest),
+        },
+    };
+    let radius = match size {
+        "" => px(4.0),
+        "none" => px(0.0),
+        "xs" => px(2.0),
+        "sm" => px(4.0),
+        "md" => px(6.0),
+        "lg" => px(8.0),
+        "xl" => px(12.0),
+        "2xl" => px(16.0),
+        "3xl" => px(24.0),
+        "4xl" => px(32.0),
+        "full" => px(9999.0),
+        _ => match arbitrary(size).and_then(parse_css_length) {
+            Some(len) => len.to_val_tokens(),
+            None => return Err(invalid_value(class, size)),
+        },
+    };
+    s.set_all(corners, radius);
+    Ok(())
+}
+
+fn corner_props(side: &str) -> Option<&'static [NodeProp]> {
+    Some(match side {
+        "t" => &[RadiusTopLeft, RadiusTopRight],
+        "r" => &[RadiusTopRight, RadiusBottomRight],
+        "b" => &[RadiusBottomRight, RadiusBottomLeft],
+        "l" => &[RadiusTopLeft, RadiusBottomLeft],
+        "tl" => &[RadiusTopLeft],
+        "tr" => &[RadiusTopRight],
+        "br" => &[RadiusBottomRight],
+        "bl" => &[RadiusBottomLeft],
+        _ => return None,
+    })
+}
+
+/// `top, right, bottom, left` indices into [`Styles::border_color`].
+fn border_side(side: &str) -> Option<(&'static [NodeProp], &'static [usize])> {
+    Some(match side {
+        "t" => (&[BorderTop], &[0]),
+        "r" => (&[BorderRight], &[1]),
+        "b" => (&[BorderBottom], &[2]),
+        "l" => (&[BorderLeft], &[3]),
+        "x" => (&[BorderLeft, BorderRight], &[1, 3]),
+        "y" => (&[BorderTop, BorderBottom], &[0, 2]),
+        _ => return None,
+    })
+}
+
+fn border_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> {
+    let (width_props, color_slots, value): (&[NodeProp], &[usize], &str) =
+        match rest.split_once('-') {
+            Some((side, value)) => match border_side(side) {
+                Some((props, slots)) => (props, slots, value),
+                None => (BORDER_ALL, &[0, 1, 2, 3], rest),
+            },
+            None => match border_side(rest) {
+                Some((props, slots)) => (props, slots, ""),
+                None => (BORDER_ALL, &[0, 1, 2, 3], rest),
+            },
+        };
+
+    // Bare side (`border-x`) means a one-pixel border, like bare `border`.
+    if value.is_empty() {
+        s.set_all(width_props, px(1.0));
+        return Ok(());
+    }
+    // Widths are literal pixel counts in Tailwind: `border-2` is 2px.
+    if let Some(width) = parse_number(value) {
+        s.set_all(width_props, px(width));
+        return Ok(());
+    }
+    if let Some(len) = arbitrary(value).and_then(parse_css_length) {
+        s.set_all(width_props, len.to_val_tokens());
+        return Ok(());
+    }
+    if let Some(color) = parse_color(value) {
+        let tokens = color.to_color_tokens();
+        for &slot in color_slots {
+            s.border_color[slot] = Some(tokens.clone());
+        }
+        return Ok(());
+    }
+    Err(invalid_value(class, value))
+}
+
+fn z_value(s: &mut Styles, class: &str, value: &str, negative: bool) -> Result<(), String> {
+    if value == "auto" {
+        s.z_index = Some(quote!(0i32));
+        return Ok(());
+    }
+    let digits = arbitrary(value).unwrap_or(value);
+    match digits.parse::<i32>() {
+        Ok(z) => {
+            let z = if negative { -z } else { z };
+            s.z_index = Some(quote!(#z));
+            Ok(())
+        }
+        Err(_) => Err(invalid_value(class, value)),
+    }
+}
+
+fn aspect_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
+    let inner = arbitrary(value).unwrap_or(value);
+    let ratio = match inner.split_once('/') {
+        Some((w, h)) => {
+            let w = parse_number(w);
+            let h = parse_number(h).filter(|&h| h != 0.0);
+            match (w, h) {
+                (Some(w), Some(h)) => Some(w / h),
+                _ => None,
+            }
+        }
+        None => parse_number(inner),
+    };
+    match ratio {
+        Some(ratio) => {
+            s.set(AspectRatio, aspect_ratio(ratio));
+            Ok(())
+        }
+        None => Err(invalid_value(class, value)),
+    }
+}
+
+fn grid_template(value: &str) -> Option<TokenStream> {
+    if value == "none" {
+        return Some(quote!(::std::vec::Vec::new()));
+    }
+    let count: u16 = value.parse().ok()?;
+    if count == 0 {
+        return None;
+    }
+    // Tailwind's `repeat(n, minmax(0, 1fr))` == Bevy's `RepeatedGridTrack::flex`.
+    Some(quote!(::bevy::ui::RepeatedGridTrack::flex(#count, 1.0)))
+}
+
+fn grid_placement_value(
+    place: &mut crate::style::GridPlace,
+    class: &str,
+    value: &str,
+) -> Result<(), String> {
+    if let Some(v) = value.strip_prefix("span-") {
+        if v == "full" {
+            place.start = Some(1);
+            place.end = Some(-1);
+            place.span = None;
+            return Ok(());
+        }
+        return match v.parse::<u16>() {
+            Ok(n) if n > 0 => {
+                place.span = Some(n);
+                Ok(())
+            }
+            _ => Err(invalid_value(class, v)),
+        };
+    }
+    if let Some(v) = value.strip_prefix("start-") {
+        return match parse_grid_line(v) {
+            Some(line) => {
+                place.start = line;
+                Ok(())
+            }
+            None => Err(invalid_value(class, v)),
+        };
+    }
+    if let Some(v) = value.strip_prefix("end-") {
+        return match parse_grid_line(v) {
+            Some(line) => {
+                place.end = line;
+                Ok(())
+            }
+            None => Err(invalid_value(class, v)),
+        };
+    }
+    Err(unknown_class(class))
+}
+
+/// Parses a 1-indexed grid line: a number, or `auto` for no placement.
+#[allow(clippy::option_option)] // outer None = parse error, inner None = auto
+fn parse_grid_line(value: &str) -> Option<Option<i16>> {
+    if value == "auto" {
+        return Some(None);
+    }
+    match value.parse::<i16>() {
+        Ok(line) if line != 0 => Some(Some(line)),
+        _ => None,
+    }
+}
+
+fn apply_negative(s: &mut Styles, rest: &str, class: &str) -> Result<(), String> {
+    const NEGATABLE: &[(&str, &[NodeProp])] = &[
+        ("mx-", &[MarginLeft, MarginRight]),
+        ("my-", &[MarginTop, MarginBottom]),
+        ("mt-", &[MarginTop]),
+        ("mr-", &[MarginRight]),
+        ("mb-", &[MarginBottom]),
+        ("ml-", &[MarginLeft]),
+        ("m-", &[MarginLeft, MarginRight, MarginTop, MarginBottom]),
+        ("inset-x-", &[Left, Right]),
+        ("inset-y-", &[Top, Bottom]),
+        ("inset-", &[Left, Right, Top, Bottom]),
+        ("top-", &[Top]),
+        ("right-", &[Right]),
+        ("bottom-", &[Bottom]),
+        ("left-", &[Left]),
+    ];
+    const NEGATIVE_OPTS: LengthOpts = LengthOpts {
+        allow_auto: false,
+        allow_full: true,
+        allow_fraction: true,
+        screen: None,
+    };
+
+    for (prefix, props) in NEGATABLE {
+        if let Some(value) = rest.strip_prefix(prefix) {
+            return match parse_length(value, NEGATIVE_OPTS) {
+                Some(len) => {
+                    s.set_all(props, len.negate().to_val_tokens());
+                    Ok(())
+                }
+                None => Err(invalid_value(class, value)),
+            };
+        }
+    }
+    if let Some(value) = rest.strip_prefix("z-") {
+        return z_value(s, class, value, true);
+    }
+    Err(unknown_class(class))
+}
+
+fn invalid_value(class: &str, value: &str) -> String {
+    format!("invalid value `{value}` in class `{class}`")
+}
+
+fn unknown_class(class: &str) -> String {
+    let mut message = format!("unknown Tailwind class `{class}`");
+    if let Some(suggestion) = suggest(class) {
+        message.push_str(&format!("; did you mean `{suggestion}`?"));
+    }
+    message
+}
+
+fn suggest(class: &str) -> Option<&'static str> {
+    KNOWN_EXACT
+        .iter()
+        .map(|candidate| (edit_distance(class, candidate), candidate))
+        .filter(|(distance, _)| *distance <= 2)
+        .min_by_key(|(distance, _)| *distance)
+        .map(|(_, candidate)| *candidate)
+}
+
+fn edit_distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut previous_diagonal = row[0];
+        row[0] = i + 1;
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            let value = (previous_diagonal + cost)
+                .min(row[j] + 1)
+                .min(row[j + 1] + 1);
+            previous_diagonal = row[j + 1];
+            row[j + 1] = value;
+        }
+    }
+    row[b.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_known_exact_class_applies() {
+        for class in KNOWN_EXACT {
+            let mut styles = Styles::default();
+            assert!(
+                apply_class(&mut styles, class).is_ok(),
+                "exact class `{class}` failed to apply"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_class_suggests_a_fix() {
+        let mut styles = Styles::default();
+        let error = apply_class(&mut styles, "flex-box").unwrap_err();
+        assert!(error.contains("did you mean"), "no suggestion in: {error}");
+    }
+
+    #[test]
+    fn family_with_bad_value_reports_the_value() {
+        let mut styles = Styles::default();
+        let error = apply_class(&mut styles, "p-oops").unwrap_err();
+        assert!(error.contains("`oops`"), "unexpected message: {error}");
+    }
+}

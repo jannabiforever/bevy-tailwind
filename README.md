@@ -1,0 +1,167 @@
+# bevy_tailwind
+
+Write [Bevy](https://bevy.org) UI the way you write [Tailwind](https://tailwindcss.com).
+
+```rust
+use bevy::prelude::*;
+use bevy_tailwind::tailwind;
+
+fn setup(mut commands: Commands) {
+    commands
+        .spawn(tailwind!("flex flex-col items-center justify-center w-full h-full gap-4"))
+        .with_children(|parent| {
+            parent
+                .spawn(tailwind!("p-6 rounded-xl bg-slate-800 border border-slate-600"))
+                .with_child((
+                    Text::new("Hello, Tailwind!"),
+                    tailwind!("text-2xl font-bold text-center text-white"),
+                ));
+        });
+}
+```
+
+The `tailwind!` macro parses the class string **at compile time** and expands to a
+plain Bevy component bundle — no runtime parsing, no stylesheet assets, no systems.
+The example above expands to ordinary `Node`, `BackgroundColor`, `BorderColor`,
+`TextFont`, `TextLayout`, and `TextColor` values, exactly as if you had written
+them out by hand.
+
+Misspell a class and your code doesn't compile:
+
+```text
+error: unknown Tailwind class `flex-box`; did you mean `flex-row`?
+ --> src/main.rs:8:23
+  |
+8 |     let _ = tailwind!("flex flex-box gap-x-3");
+  |                       ^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+## Installation
+
+Not yet on crates.io — use a git dependency:
+
+```toml
+[dependencies]
+bevy = "0.19"
+bevy_tailwind = { git = "https://github.com/jannabiforever/bevy-tailwind" }
+```
+
+## What the macro emits
+
+Only the components your classes imply, in a fixed order, as a tuple (or a single
+component, or `()` for an empty string):
+
+| # | Component | Set by |
+|---|-----------|--------|
+| 1 | `Node` | layout: display, flex, grid, sizing, spacing, position, overflow, border widths, radius |
+| 2 | `BackgroundColor` | `bg-*` |
+| 3 | `BorderColor` | `border-{color}`, per-side `border-t-{color}` … |
+| 4 | `ZIndex` | `z-*` |
+| 5 | `TextFont` | `text-{size}`, `font-{weight}`, `italic` |
+| 6 | `TextLayout` | `text-left`, `text-center`, … |
+| 7 | `TextColor` | `text-{color}` |
+| 8 | `Visibility` | `visible`, `invisible` |
+
+Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left by
+8px and the rest by 16px; `border-2 border-t-4` thickens only the top edge.
+
+## Supported utilities
+
+### Layout
+
+| Utility | Maps to |
+|---------|---------|
+| `flex` `grid` `block` `hidden` | `Node::display` |
+| `relative` `absolute` | `Node::position_type` |
+| `top-*` `right-*` `bottom-*` `left-*` `inset-*` `inset-x-*` `inset-y-*` | offsets (negatives like `-top-2` work) |
+| `overflow-{visible,hidden,clip,scroll,auto}` (+ `-x-`/`-y-`) | `Node::overflow` |
+| `aspect-square` `aspect-video` `aspect-auto` `aspect-16/9` `aspect-[1.85]` | `Node::aspect_ratio` |
+| `z-10` `-z-10` `z-[42]` | `ZIndex` |
+| `box-border` `box-content` | `Node::box_sizing` |
+| `visible` `invisible` | `Visibility` |
+
+### Flexbox
+
+| Utility | Maps to |
+|---------|---------|
+| `flex-row` `flex-col` (+ `-reverse`) | `flex_direction` |
+| `flex-wrap` `flex-nowrap` `flex-wrap-reverse` | `flex_wrap` |
+| `flex-1` `flex-auto` `flex-initial` `flex-none` | grow/shrink/basis shorthands |
+| `grow` `grow-0` `grow-[2.5]` `shrink` `shrink-0` | `flex_grow` / `flex_shrink` |
+| `basis-*` | `flex_basis` |
+| `justify-*` `items-*` `content-*` `self-*` | main/cross-axis alignment |
+| `justify-items-*` `justify-self-*` `place-*` | grid alignment + shorthands |
+| `gap-2` `gap-x-2` `gap-y-2` | `row_gap` / `column_gap` |
+
+### Grid
+
+| Utility | Maps to |
+|---------|---------|
+| `grid-cols-3` `grid-rows-2` `grid-cols-none` | `repeat(n, minmax(0, 1fr))` track lists |
+| `col-span-2` `col-span-full` `col-start-1` `col-end-3` (same for `row-`) | `grid_column` / `grid_row` |
+| `grid-flow-row` `grid-flow-col` (+ `-dense`) | `grid_auto_flow` |
+
+### Spacing & sizing
+
+| Utility | Maps to |
+|---------|---------|
+| `p-4` `px-2` `py-2` `pt-` `pr-` `pb-` `pl-` | padding |
+| `m-4` `mx-auto` `-mt-2` … | margin (auto + negatives supported) |
+| `w-*` `h-*` `size-*` | width / height |
+| `min-w-*` `min-h-*` `max-w-*` `max-h-*` | min/max sizing |
+
+### Borders & radius
+
+| Utility | Maps to |
+|---------|---------|
+| `border` `border-2` `border-x-4` `border-t` … | border widths (literal pixels, like Tailwind) |
+| `border-red-500` `border-t-red-500` … | `BorderColor`, per side |
+| `rounded` `rounded-lg` `rounded-full` `rounded-tl-none` `rounded-[3px]` … | `Node::border_radius` |
+
+### Typography & color
+
+| Utility | Maps to |
+|---------|---------|
+| `text-xs` … `text-9xl`, `text-[18px]`, `text-[1.5rem]` | `TextFont::font_size` |
+| `font-thin` … `font-black` | `TextFont::weight` (variable fonts) |
+| `italic` `not-italic` | `TextFont::style` |
+| `text-left` `text-center` `text-right` `text-justify` `text-start` `text-end` | `TextLayout::justify` |
+| `text-white` `text-amber-300/80` | `TextColor` |
+| `bg-slate-900` `bg-black/50` `bg-[#22ccff]` `bg-transparent` | `BackgroundColor` |
+
+## Values
+
+- **Spacing scale** is Tailwind's: one unit = 4px (`p-4` = 16px), `p-px` = 1px,
+  and any number works (`gap-3.5` = 14px).
+- **Fractions** become percentages: `w-1/2` = 50%, `basis-2/3` ≈ 66.7%.
+- **Keywords**: `w-full` = 100%, `w-screen` = 100vw, `h-screen` = 100vh, `m-auto`.
+- **Arbitrary values**: `w-[32px]`, `h-[50%]`, `top-[3vh]`, `rounded-[3px]`,
+  `text-[18px]`, `aspect-[21/9]`, `bg-[#ff8800]`. `rem` converts at 16px/rem for
+  layout and stays `FontSize::Rem` for text.
+- **Colors** use Bevy's built-in Tailwind palette
+  (`bevy::color::palettes::tailwind`) — all 22 families, shades 50–950 — plus
+  `white`, `black`, `transparent`, and hex. Opacity modifiers: `bg-black/50`,
+  `text-white/[0.35]`.
+
+## Not supported (yet)
+
+- State variants (`hover:`, `focus:`) and responsive breakpoints (`md:`) — these
+  need runtime systems, which this crate deliberately avoids for now.
+- `shadow-*` (Bevy has `BoxShadow`; on the roadmap), gradients, transitions.
+- Font families (`font-sans`) — fonts are assets in Bevy.
+- `w-min`/`w-max`/`w-fit` — Bevy's `Val` has no content-based sizing.
+
+## Compatibility
+
+| bevy_tailwind | bevy |
+|---------------|------|
+| 0.1 | 0.19 |
+
+## License
+
+Dual-licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
