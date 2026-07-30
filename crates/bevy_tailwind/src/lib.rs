@@ -38,6 +38,7 @@
 //! 8. `Visibility` — from `visible`/`invisible`
 //! 9. `BoxShadow` — from `shadow-*`
 //! 10. `TextShadow` — from `text-shadow-*`
+//! 11. `Outline` — from `outline-*`
 //!
 //! Only what you name is emitted: `tailwind!("bg-red-500")` is just a
 //! `BackgroundColor`, and `tailwind!("flex")` is just a `Node`.
@@ -45,6 +46,29 @@
 //! That order is a stable part of the API, so destructuring the tuple by
 //! position keeps working: any component added later is appended to the end,
 //! never inserted between the ones above.
+//!
+//! # Compile-time checking
+//!
+//! Classes are resolved while your crate compiles, so the expansion is a
+//! plain expression with no lookups left in it:
+//!
+//! ```rust
+//! use bevy::ui::{Display, FlexDirection, Node, Val};
+//! use bevy_tailwind::tailwind;
+//!
+//! let node: Node = tailwind!("flex flex-col gap-x-3");
+//! assert_eq!(node.display, Display::Flex);
+//! assert_eq!(node.flex_direction, FlexDirection::Column);
+//! assert_eq!(node.column_gap, Val::Px(12.0));
+//! ```
+//!
+//! Misspelled classes fail at compile time, with a suggestion when one is
+//! close enough:
+//!
+//! ```rust,compile_fail
+//! # use bevy_tailwind::tailwind;
+//! let node = tailwind!("flex flex-box"); // error: did you mean `flex-col`?
+//! ```
 //!
 //! # Values
 //!
@@ -85,50 +109,23 @@
 //! scales a node's height proportionally rather than adding to it, so it is
 //! exact only on square nodes, and `TextShadow` is a single unblurred layer,
 //! so `text-shadow-sm`/`-md`/`-lg` collapse three blurred layers into one.
+//!
+//! # Outlines
+//!
+//! `outline`, `outline-{n}`, `outline-[{len}]`, `outline-{color}`,
+//! `outline-offset-{n}` and `-outline-offset-{n}` expand to `Outline`, whose
+//! three fields are three independent slots. Naming any one of them emits
+//! the component with the other two filled in from `Outline`'s own defaults
+//! (1px wide, no offset, white).
+//!
+//! `outline-none` and `outline-hidden` keep the component and make it
+//! invisible rather than dropping it, as Bevy's own documentation asks —
+//! repeatedly inserting and removing an `Outline` moves the entity between
+//! archetype tables.
 
-mod class;
-mod color;
-mod shadow;
-mod style;
-mod value;
-mod values;
+// So that this crate's own tests and examples can compile macro output that
+// names `::bevy_tailwind::*` — inside `src/`, the crate is otherwise only
+// reachable as `crate`. Doctests link by name and do not need it.
+extern crate self as bevy_tailwind;
 
-use proc_macro::TokenStream;
-use syn::{LitStr, parse_macro_input};
-
-/// Builds a Bevy UI component bundle from a Tailwind class string.
-///
-/// See the [crate-level documentation](crate) for the supported classes and
-/// value syntax.
-///
-/// ```rust
-/// use bevy::ui::{Display, FlexDirection, Node, Val};
-/// use bevy_tailwind::tailwind;
-///
-/// let node: Node = tailwind!("flex flex-col gap-x-3");
-/// assert_eq!(node.display, Display::Flex);
-/// assert_eq!(node.flex_direction, FlexDirection::Column);
-/// assert_eq!(node.column_gap, Val::Px(12.0));
-/// ```
-///
-/// Misspelled classes fail at compile time, with a suggestion when one is
-/// close enough:
-///
-/// ```rust,compile_fail
-/// # use bevy_tailwind::tailwind;
-/// let node = tailwind!("flex flex-box"); // error: did you mean `flex-col`?
-/// ```
-#[proc_macro]
-pub fn tailwind(input: TokenStream) -> TokenStream {
-    let literal = parse_macro_input!(input as LitStr);
-
-    let mut styles = style::Styles::default();
-    for class in literal.value().split_whitespace() {
-        if let Err(message) = class::apply_class(&mut styles, class) {
-            return syn::Error::new(literal.span(), message)
-                .to_compile_error()
-                .into();
-        }
-    }
-    styles.into_token_stream().into()
-}
+pub use bevy_tailwind_macros::tailwind;

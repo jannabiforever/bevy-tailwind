@@ -6,9 +6,10 @@ use std::collections::BTreeMap;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
-use crate::color::ColorValue;
+use crate::color::{ColorKind, ColorValue};
 use crate::shadow::{BoxShadowScale, TextShadowScale, box_shadow_tokens, text_shadow_tokens};
 use crate::value::Value;
+use crate::values::Length;
 
 /// One independently overridable slot of [`bevy::ui::Node`].
 ///
@@ -132,6 +133,12 @@ pub struct Styles {
     pub text_shadow: Option<&'static TextShadowScale>,
     pub text_shadow_color: Option<ColorValue>,
     pub text_shadow_alpha: Option<f32>,
+    /// `bevy::ui::Outline`'s three fields, one slot each — Tailwind sets them
+    /// with three separate declarations too, so `outline-2 outline-red-500`
+    /// names two of them and leaves the third alone.
+    pub outline_width: Option<Value>,
+    pub outline_offset: Option<Value>,
+    pub outline_color: Option<Value>,
 }
 
 impl Styles {
@@ -152,9 +159,9 @@ impl Styles {
     /// Callers destructure the result by position and type
     /// (`let (node, background): (Node, BackgroundColor) = tailwind!(..)`),
     /// so the order below is frozen and pinned by
-    /// `tests/tailwind.rs::components_come_out_in_a_fixed_order`. New
-    /// components may only ever be **appended** — never inserted, never
-    /// reordered, never removed.
+    /// `components_come_out_in_a_fixed_order` in the `bevy_tailwind` crate's
+    /// `tests/tailwind.rs`. New components may only ever be **appended** —
+    /// never inserted, never reordered, never removed.
     pub fn into_token_stream(self) -> TokenStream {
         let mut components = Vec::new();
 
@@ -187,13 +194,16 @@ impl Styles {
             let visibility = format_ident!("{visibility}");
             components.push(quote!(::bevy::camera::visibility::Visibility::#visibility));
         }
-        // Positions 9 and 10. Appended after `Visibility`, never grouped with
-        // their kin further up — see the contract above.
+        // Positions 9 through 11. Appended after `Visibility`, never grouped
+        // with their kin further up — see the contract above.
         if let Some(box_shadow) = box_shadow_tokens(&self) {
             components.push(box_shadow);
         }
         if let Some(text_shadow) = text_shadow_tokens(&self) {
             components.push(text_shadow);
+        }
+        if let Some(outline) = self.outline_tokens() {
+            components.push(outline);
         }
 
         match components.len() {
@@ -425,6 +435,41 @@ impl Styles {
             ..::core::default::Default::default()
         }))
     }
+
+    /// Emits `bevy::ui::Outline`, or `None` when no `outline-*` class named
+    /// any of its three fields.
+    ///
+    /// Fields nobody named are written out rather than spread over, for two
+    /// reasons. `Outline` has no `DEFAULT` associated constant and its
+    /// `Default` impl is not `const`, so `..Default::default()` would make
+    /// the whole expression non-const — and its default color is
+    /// `Color::WHITE`, a `LinearRgba` constant, where this crate emits sRGB
+    /// everywhere. The values below are `Outline::default()`'s, respelled:
+    /// one pixel wide, flush against the node, white.
+    fn outline_tokens(&self) -> Option<TokenStream> {
+        if self.outline_width.is_none()
+            && self.outline_offset.is_none()
+            && self.outline_color.is_none()
+        {
+            return None;
+        }
+        let field =
+            |slot: &Option<Value>, default: Value| slot.as_ref().unwrap_or(&default).to_tokens();
+        let width = field(&self.outline_width, Value::Val(Length::Px(1.0)));
+        let offset = field(&self.outline_offset, Value::Val(Length::Px(0.0)));
+        let color = field(
+            &self.outline_color,
+            Value::Color(ColorValue {
+                kind: ColorKind::White,
+                alpha: None,
+            }),
+        );
+        Some(quote!(::bevy::ui::Outline {
+            width: #width,
+            offset: #offset,
+            color: #color,
+        }))
+    }
 }
 
 /// A `..DEFAULT` struct-update spread, or nothing when every field is
@@ -653,6 +698,34 @@ mod tests {
         (
             "text-shadow-md text-shadow-white",
             ":: bevy :: ui :: widget :: TextShadow { offset : :: bevy :: math :: Vec2 :: new (0f32 , 2f32) , color : :: bevy :: color :: Color :: srgba (1.0 , 1.0 , 1.0 , 0.271f32) , }",
+        ),
+        (
+            "outline",
+            ":: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (1f32) , offset : :: bevy :: ui :: Val :: Px (0f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: WHITE) , }",
+        ),
+        (
+            "outline-[3px]",
+            ":: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (3f32) , offset : :: bevy :: ui :: Val :: Px (0f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: WHITE) , }",
+        ),
+        (
+            "outline-sky-500",
+            ":: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (1f32) , offset : :: bevy :: ui :: Val :: Px (0f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SKY_500) , }",
+        ),
+        (
+            "outline-2 outline-offset-2 outline-sky-500/50",
+            ":: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (2f32) , offset : :: bevy :: ui :: Val :: Px (2f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba { alpha : 0.5f32 , .. :: bevy :: color :: palettes :: tailwind :: SKY_500 }) , }",
+        ),
+        (
+            "-outline-offset-2",
+            ":: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (1f32) , offset : :: bevy :: ui :: Val :: Px (- 2f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: WHITE) , }",
+        ),
+        (
+            "outline-none",
+            ":: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (0f32) , offset : :: bevy :: ui :: Val :: Px (0f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE) , }",
+        ),
+        (
+            "outline-hidden",
+            ":: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (2f32) , offset : :: bevy :: ui :: Val :: Px (2f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE) , }",
         ),
         (
             "flex p-2 bg-slate-900 border border-slate-600 z-50 text-xl text-center text-white visible",

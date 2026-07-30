@@ -250,8 +250,8 @@ pub fn try_shadow(styles: &mut Styles, class: &str) -> Option<Result<(), String>
     if class == "ring" || class.starts_with("ring-") || class.starts_with("inset-ring") {
         return Some(Err(format!(
             "unsupported class `{class}`: CSS implements rings as box shadows, \
-             which Bevy has no equivalent for; `outline-*` (`bevy::ui::Outline`) \
-             is not supported yet"
+             which Bevy has no equivalent for; use `outline-*`, which maps onto \
+             `bevy::ui::Outline`"
         )));
     }
     if class == "text-shadow" {

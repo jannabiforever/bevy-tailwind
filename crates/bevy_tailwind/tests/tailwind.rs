@@ -6,8 +6,8 @@ use bevy::text::{FontSize, FontStyle, FontWeight, Justify, TextColor, TextFont, 
 use bevy::ui::widget::TextShadow;
 use bevy::ui::{
     AlignItems, BackgroundColor, BorderColor, BoxShadow, Display, FlexDirection, GridAutoFlow,
-    GridPlacement, JustifyContent, Node, Overflow, OverflowAxis, PositionType, RepeatedGridTrack,
-    ShadowStyle, UiRect, Val, ZIndex,
+    GridPlacement, JustifyContent, Node, Outline, Overflow, OverflowAxis, PositionType,
+    RepeatedGridTrack, ShadowStyle, UiRect, Val, ZIndex,
 };
 use bevy_tailwind::tailwind;
 
@@ -386,10 +386,90 @@ fn text_shadow_none_emits_nothing() {
     let _: () = tailwind!("text-shadow-lg text-shadow-none");
 }
 
+/// The three `Outline` fields are three independent slots, and naming any one
+/// of them emits the component with the other two at `Outline`'s own defaults
+/// — one pixel wide, flush against the node, white.
+#[test]
+fn outline_width_offset_and_color() {
+    let outline: Outline = tailwind!("outline-2 outline-offset-2 outline-sky-500");
+    assert_eq!(
+        outline,
+        Outline {
+            width: Val::Px(2.0),
+            offset: Val::Px(2.0),
+            color: Color::Srgba(palette::SKY_500),
+        }
+    );
+
+    // Bare `outline` is Tailwind's `outline-width: 1px`, and the two unnamed
+    // fields match `Outline::default()` — except that white is spelled in
+    // sRGB, like every other color this crate emits.
+    let outline: Outline = tailwind!("outline");
+    assert_eq!(outline.width, Val::Px(1.0));
+    assert_eq!(outline.offset, Val::Px(0.0));
+    assert_eq!(outline.color, Color::Srgba(Srgba::WHITE));
+    assert_eq!(outline.width, Outline::default().width);
+    assert_eq!(outline.offset, Outline::default().offset);
+
+    // Widths are literal pixels, like border widths.
+    let outline: Outline = tailwind!("outline-4");
+    assert_eq!(outline.width, Val::Px(4.0));
+    let outline: Outline = tailwind!("outline-[3px]");
+    assert_eq!(outline.width, Val::Px(3.0));
+
+    // A color alone still emits the component, at the default width.
+    let outline: Outline = tailwind!("outline-red-500/50");
+    assert_eq!(outline.width, Val::Px(1.0));
+    assert_eq!(
+        outline.color,
+        Color::Srgba(Srgba {
+            alpha: 0.5,
+            ..palette::RED_500
+        })
+    );
+
+    // A negative offset tucks the ring inside the node's edge.
+    let outline: Outline = tailwind!("-outline-offset-2");
+    assert_eq!(outline.offset, Val::Px(-2.0));
+    let outline: Outline = tailwind!("outline-offset-[0.5rem]");
+    assert_eq!(outline.offset, Val::Px(8.0));
+
+    // The whole expression is `const`-evaluable, like every color.
+    const RING: Outline = tailwind!("outline-2 outline-offset-2 outline-sky-500");
+    assert_eq!(RING.width, Val::Px(2.0));
+}
+
+/// Bevy's `Outline` documentation asks callers to hide an outline by setting
+/// its color rather than by removing the component, because inserting and
+/// removing one moves the entity between archetype tables. Both hiding
+/// utilities therefore emit a component that draws nothing.
+#[test]
+fn outline_none_and_hidden_are_inert_components() {
+    let outline: Outline = tailwind!("outline-none");
+    assert_eq!(outline.width, Val::Px(0.0));
+    assert_eq!(outline.color, Color::Srgba(Srgba::NONE));
+
+    // `outline-hidden` keeps the 2px ring in place, transparent.
+    let outline: Outline = tailwind!("outline-hidden");
+    assert_eq!(
+        outline,
+        Outline {
+            width: Val::Px(2.0),
+            offset: Val::Px(2.0),
+            color: Color::Srgba(Srgba::NONE),
+        }
+    );
+
+    // Per-slot last-one-wins: a later width does not bring the color back.
+    let outline: Outline = tailwind!("outline-sky-500 outline-none outline-4");
+    assert_eq!(outline.width, Val::Px(4.0));
+    assert_eq!(outline.color, Color::Srgba(Srgba::NONE));
+}
+
 /// The emitted tuple's order and length are a public contract: user code
 /// destructures it by position and type, exactly as below.
 ///
-/// The ten positions here are frozen. Future components may only be
+/// The eleven positions here are frozen. Future components may only be
 /// **appended** — inserting, reordering or removing one silently
 /// mis-assigns every binding in every downstream destructuring, and it
 /// compiles wherever two adjacent types happen to be interchangeable.
@@ -473,6 +553,49 @@ fn shadow_components_are_appended_after_the_original_eight() {
     );
     assert_eq!(box_shadow.0.len(), 2);
     assert_eq!(text_shadow.offset, Vec2::new(0.0, 4.0));
+}
+
+/// Position 11, appended after both shadows. As above, the older, shorter
+/// destructurings keep working — this one is added, not edited into them.
+#[test]
+fn outline_is_appended_after_the_shadows() {
+    let (
+        _node,
+        _background,
+        _border,
+        _z,
+        _font,
+        _layout,
+        _color,
+        _visibility,
+        _box_shadow,
+        _text_shadow,
+        outline,
+    ): (
+        Node,
+        BackgroundColor,
+        BorderColor,
+        ZIndex,
+        TextFont,
+        TextLayout,
+        TextColor,
+        Visibility,
+        BoxShadow,
+        TextShadow,
+        Outline,
+    ) = tailwind!(
+        "flex p-2 bg-slate-900 border border-slate-600 z-50 \
+         text-xl text-center text-white visible shadow-md text-shadow-lg \
+         outline-2 outline-sky-500"
+    );
+    assert_eq!(outline.width, Val::Px(2.0));
+    assert_eq!(outline.color, Color::Srgba(palette::SKY_500));
+
+    // `Node` does not require `Outline`, so an outline class is the only
+    // reason the component is there at all.
+    let (node, outline): (Node, Outline) = tailwind!("flex outline-2");
+    assert_eq!(node.display, Display::Flex);
+    assert_eq!(outline.width, Val::Px(2.0));
 }
 
 /// Every color class must land in the same color space.
@@ -577,7 +700,8 @@ fn bundles_can_be_spawned() {
     let mut world = World::new();
     let entity = world
         .spawn(tailwind!(
-            "flex flex-col gap-2 p-4 bg-slate-900 rounded-lg shadow-lg text-shadow-sm"
+            "flex flex-col gap-2 p-4 bg-slate-900 rounded-lg shadow-lg text-shadow-sm \
+             outline-2 outline-offset-2 outline-sky-500"
         ))
         .id();
     let node = world.get::<Node>(entity).unwrap();
@@ -588,4 +712,5 @@ fn bundles_can_be_spawned() {
     // `bevy_ui_render`'s job, and it is not in this crate's dev-dependency.
     assert_eq!(world.get::<BoxShadow>(entity).unwrap().0.len(), 2);
     assert!(world.get::<TextShadow>(entity).is_some());
+    assert_eq!(world.get::<Outline>(entity).unwrap().width, Val::Px(2.0));
 }

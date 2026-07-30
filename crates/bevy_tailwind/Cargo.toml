@@ -1,0 +1,16 @@
+[package]
+name = "bevy_tailwind"
+description = "Generate Bevy UI component bundles from Tailwind utility classes at compile time"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+# The macro is an implementation detail and its expansion is versioned with
+# this crate, so the pin is exact.
+bevy_tailwind_macros = { path = "../bevy_tailwind_macros", version = "=0.2.0" }
+bevy.workspace = true

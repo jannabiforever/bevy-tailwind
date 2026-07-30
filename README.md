@@ -46,6 +46,11 @@ bevy = "0.19"
 bevy_tailwind = { git = "https://github.com/jannabiforever/bevy-tailwind" }
 ```
 
+`bevy_tailwind` is the only crate you depend on. The repository is a workspace,
+and the `bevy_tailwind_macros` crate next to it holds the proc-macro
+implementation — it is pulled in automatically and is not meant to be used
+directly.
+
 ## What the macro emits
 
 Only the components your classes imply, in a fixed order, as a tuple (or a single
@@ -63,6 +68,7 @@ component, or `()` for an empty string):
 | 8 | `Visibility` | `visible`, `invisible` |
 | 9 | `BoxShadow` | `shadow-*` |
 | 10 | `TextShadow` | `text-shadow-*` |
+| 11 | `Outline` | `outline-*` |
 
 The order is a stable part of the API — components added in future releases are
 **appended**, never inserted — so destructuring the tuple by position keeps
@@ -170,12 +176,34 @@ Two fidelity caveats, both inherent to Bevy 0.19 rather than to this crate:
   layer, so Tailwind's three blurred layers are collapsed into the
   largest-offset one with their alphas composited. `text-shadow-2xs` is exact
   and `text-shadow-xs` is near-exact; the composited alphas of the rest are a
-  perceptual calibration, kept as named constants in `src/shadow.rs`.
+  perceptual calibration, kept as named constants in
+  `crates/bevy_tailwind_macros/src/shadow.rs`.
 
 Rejected at compile time, with the reason: `shadow-inner` and `inset-shadow-*`
 (`ShadowStyle` has no inset flag), `drop-shadow-*` (Bevy UI has no filter
-pipeline), `ring-*` and `inset-ring-*` (CSS builds rings out of box shadows),
-`shadow-current` / `shadow-inherit`.
+pipeline), `ring-*` and `inset-ring-*` (CSS builds rings out of box shadows —
+use `outline-*` below), `shadow-current` / `shadow-inherit`.
+
+### Outlines
+
+| Utility | Maps to |
+|---------|---------|
+| `outline` `outline-0` `outline-2` `outline-[3px]` | `Outline::width` — literal pixels, like border widths |
+| `outline-sky-500` `outline-white/50` `outline-[#22ccff]` | `Outline::color` |
+| `outline-offset-2` `-outline-offset-2` `outline-offset-[0.5rem]` | `Outline::offset` (negative offsets tuck the ring inside the edge) |
+| `outline-none` | a zero-width transparent outline |
+| `outline-hidden` | a 2px transparent outline, offset 2px |
+
+Width, offset and color are three independent slots, so naming any one of them
+emits the component with the other two at `Outline`'s own defaults: 1px wide,
+no offset, white. Outlines do not take up space in the layout, and `Node` does
+not imply one — an `outline-*` class is the only thing that adds it.
+
+Neither `outline-none` nor `outline-hidden` removes the component: Bevy's
+`Outline` documentation asks callers to hide an outline by setting its color,
+because inserting and removing the component moves the entity between
+archetype tables. `outline-{solid,dashed,dotted,double}` are rejected at
+compile time — Bevy's `Outline` has no style field, so every outline is solid.
 
 ## Values
 
@@ -208,6 +236,7 @@ pipeline), `ring-*` and `inset-ring-*` (CSS builds rings out of box shadows),
 
 | bevy_tailwind | bevy |
 |---------------|------|
+| 0.2 | 0.19 |
 | 0.1 | 0.19 |
 
 ## License

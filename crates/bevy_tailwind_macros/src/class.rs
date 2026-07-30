@@ -1,7 +1,7 @@
 //! The class dispatcher: maps a single Tailwind utility class onto
 //! [`Styles`].
 
-use crate::color::parse_color;
+use crate::color::{ColorKind, ColorValue, parse_color};
 use crate::shadow::{set_bare_box_shadow, try_shadow};
 use crate::style::{NodeProp, Styles};
 use crate::value::{FontSize, Value};
@@ -40,6 +40,14 @@ fn ui(ty: &'static str, variant: &'static str) -> Value {
 
 fn px(value: f32) -> Value {
     Value::Val(Length::Px(value))
+}
+
+/// The fully transparent color, for the classes that hide rather than paint.
+fn transparent() -> Value {
+    Value::Color(ColorValue {
+        kind: ColorKind::Transparent,
+        alpha: None,
+    })
 }
 
 /// Every fixed-name class. Kept in sync with [`try_exact`] (checked by a
@@ -134,6 +142,12 @@ pub const KNOWN_EXACT: &[&str] = &[
     "aspect-auto",
     "border",
     "rounded",
+    // As with the shadow sizes below, only bare `outline` is dispatched by
+    // `try_exact`; the other two are family-dispatched and listed here so
+    // that typos suggest them.
+    "outline",
+    "outline-none",
+    "outline-hidden",
     // Only bare `shadow` is dispatched by `try_exact`; the sizes below are
     // family-dispatched and listed purely so that typos suggest them. That
     // works because this list's exhaustiveness test goes through
@@ -282,6 +296,8 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
 
         "border" => s.set_all(BORDER_ALL, px(1.0)),
         "rounded" => s.set_all(RADIUS_ALL, px(4.0)),
+        // Tailwind's bare `outline` is `outline-width: 1px`.
+        "outline" => s.outline_width = Some(px(1.0)),
 
         // Bare `shadow` has no `-`, so unlike the rest of the family it
         // cannot be dispatched by prefix.
@@ -446,6 +462,10 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
 
     if let Some(rest) = class.strip_prefix("border-") {
         return border_value(s, class, rest);
+    }
+
+    if let Some(rest) = class.strip_prefix("outline-") {
+        return outline_value(s, class, rest);
     }
 
     if let Some(value) = class.strip_prefix("grow-") {
@@ -677,6 +697,79 @@ fn border_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> {
     Err(invalid_value(class, value))
 }
 
+/// Everything after `outline-`.
+///
+/// Width and color share one prefix, and are told apart exactly the way
+/// [`border_value`] tells them apart: a bare number is a literal pixel count
+/// (`outline-2` is 2px, not the 8px the spacing scale would give), an
+/// arbitrary value is a CSS length, and anything left over is tried as a
+/// color.
+fn outline_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> {
+    if let Some(value) = rest.strip_prefix("offset-") {
+        return match outline_length(value) {
+            Some(len) => {
+                s.outline_offset = Some(Value::Val(len));
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
+    }
+
+    match rest {
+        // `outline-style: none`. Bevy has no outline style, so "no outline"
+        // is a zero-width transparent one — inert either way, since the
+        // layout pass clamps a resolved outline width at zero. It stays a
+        // component on purpose: Bevy's own `Outline` documentation asks
+        // callers to hide an outline by color rather than by removing it,
+        // because inserting and removing one moves the entity between
+        // archetype tables.
+        "none" => {
+            s.outline_width = Some(px(0.0));
+            s.outline_color = Some(transparent());
+            return Ok(());
+        }
+        // `outline: 2px solid transparent; outline-offset: 2px` — the
+        // utility that keeps an outline in the layout while hiding it.
+        "hidden" => {
+            s.outline_width = Some(px(2.0));
+            s.outline_offset = Some(px(2.0));
+            s.outline_color = Some(transparent());
+            return Ok(());
+        }
+        "solid" | "dashed" | "dotted" | "double" => {
+            return Err(format!(
+                "unsupported class `{class}`: Bevy's `Outline` has no style field, \
+                 so every outline is solid"
+            ));
+        }
+        "current" | "inherit" => {
+            return Err(format!(
+                "unsupported class `{class}`: Bevy has no `currentColor` or `inherit`; \
+                 name a color explicitly"
+            ));
+        }
+        _ => {}
+    }
+
+    if let Some(len) = outline_length(rest) {
+        s.outline_width = Some(Value::Val(len));
+        return Ok(());
+    }
+    if let Some(color) = parse_color(rest) {
+        s.outline_color = Some(Value::Color(color));
+        return Ok(());
+    }
+    Err(invalid_value(class, rest))
+}
+
+/// An outline width or offset: a literal pixel count or an arbitrary length.
+fn outline_length(value: &str) -> Option<Length> {
+    if let Some(pixels) = parse_number(value) {
+        return Some(Length::Px(pixels));
+    }
+    arbitrary(value).and_then(parse_css_length)
+}
+
 fn z_value(s: &mut Styles, class: &str, value: &str, negative: bool) -> Result<(), String> {
     if value == "auto" {
         s.z_index = Some(Value::I32(0));
@@ -816,6 +909,18 @@ fn apply_negative(s: &mut Styles, rest: &str, class: &str) -> Result<(), String>
     if let Some(value) = rest.strip_prefix("z-") {
         return z_value(s, class, value, true);
     }
+    // A negative offset tucks the outline inside the node's edge, which is
+    // the usual way to draw an inset focus ring. Bevy clamps it at half the
+    // node's shorter side.
+    if let Some(value) = rest.strip_prefix("outline-offset-") {
+        return match outline_length(value) {
+            Some(len) => {
+                s.outline_offset = Some(Value::Val(len.negate()));
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
+    }
     Err(unknown_class(class))
 }
 
@@ -863,6 +968,19 @@ fn edit_distance(a: &str, b: &str) -> usize {
 mod tests {
     use super::*;
 
+    fn expand(classes: &str) -> String {
+        let mut styles = Styles::default();
+        for class in classes.split_whitespace() {
+            apply_class(&mut styles, class).expect(classes);
+        }
+        styles.into_token_stream().to_string()
+    }
+
+    fn error(class: &str) -> String {
+        let mut styles = Styles::default();
+        apply_class(&mut styles, class).unwrap_err()
+    }
+
     #[test]
     fn every_known_exact_class_applies() {
         for class in KNOWN_EXACT {
@@ -886,5 +1004,88 @@ mod tests {
         let mut styles = Styles::default();
         let error = apply_class(&mut styles, "p-oops").unwrap_err();
         assert!(error.contains("`oops`"), "unexpected message: {error}");
+    }
+
+    /// Width, offset and color are three slots, so the classes that set them
+    /// commute and any one of them alone still emits the component.
+    #[test]
+    fn outline_fields_are_independent_slots() {
+        assert_eq!(
+            expand("outline-2 outline-sky-500"),
+            expand("outline-sky-500 outline-2")
+        );
+        assert_eq!(
+            expand("outline-offset-2 outline-2"),
+            expand("outline-2 outline-offset-2")
+        );
+        // A width alone, an offset alone and a color alone are all enough.
+        for class in ["outline-2", "outline-offset-2", "outline-sky-500"] {
+            assert!(
+                expand(class).contains("Outline"),
+                "`{class}` emitted nothing"
+            );
+        }
+        // Bare `outline` is Tailwind's 1px width, which is also the width the
+        // other two pad with — so it is the same expansion as a lone offset
+        // of zero.
+        assert_eq!(expand("outline"), expand("outline-offset-0"));
+    }
+
+    /// `outline-2` is two pixels, not two spacing units: outline widths are
+    /// literal pixel counts, exactly like `border-2`.
+    #[test]
+    fn outline_widths_are_literal_pixels() {
+        assert!(expand("outline-2").contains("Px (2f32)"));
+        assert_eq!(expand("outline-4"), expand("outline-[4px]"));
+        assert_ne!(expand("outline-2"), expand("outline-offset-2"));
+    }
+
+    /// Both hiding utilities keep the component: Bevy's own `Outline` docs
+    /// ask callers to hide an outline by color rather than by removing it,
+    /// since that would move the entity between archetype tables.
+    #[test]
+    fn outline_none_and_hidden_stay_components() {
+        let none = expand("outline-none");
+        assert!(none.contains("Outline"), "outline-none emitted nothing");
+        assert!(none.contains("Srgba :: NONE"), "not transparent: {none}");
+        assert!(none.contains("Px (0f32)"), "not zero-width: {none}");
+
+        let hidden = expand("outline-hidden");
+        assert!(
+            hidden.contains("Srgba :: NONE"),
+            "not transparent: {hidden}"
+        );
+        assert!(hidden.contains("Px (2f32)"), "not 2px/2px: {hidden}");
+    }
+
+    #[test]
+    fn outline_rejections_name_the_bevy_limitation() {
+        for (class, needle) in [
+            ("outline-solid", "no style field"),
+            ("outline-dashed", "no style field"),
+            ("outline-dotted", "no style field"),
+            ("outline-double", "no style field"),
+            ("outline-current", "currentColor"),
+            ("outline-inherit", "currentColor"),
+        ] {
+            let message = error(class);
+            assert!(
+                message.contains(needle),
+                "`{class}` should mention `{needle}`: {message}"
+            );
+            assert!(
+                !message.contains("invalid value"),
+                "`{class}` fell through to a generic error: {message}"
+            );
+        }
+        // `ring-*` now has somewhere to point.
+        assert!(error("ring-2").contains("use `outline-*`"));
+    }
+
+    #[test]
+    fn a_bad_outline_value_reports_it() {
+        assert!(error("outline-nope").contains("`nope`"));
+        assert!(error("outline-offset-nope").contains("`nope`"));
+        assert!(error("-outline-offset-nope").contains("`nope`"));
     }
 }
