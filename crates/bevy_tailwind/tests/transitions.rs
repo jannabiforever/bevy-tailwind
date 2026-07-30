@@ -101,17 +101,10 @@ fn baked_beziers_match_bevys_own_constructor() {
         (Easing::EASE_OUT, (0.0, 0.0), (0.2, 1.0)),
         (Easing::EASE_IN_OUT, (0.4, 0.0), (0.2, 1.0)),
         (Easing::EASE, (0.25, 0.1), (0.25, 1.0)),
-        // `animate-pulse` and the rising half of `animate-bounce`.
-        (
-            Easing::cubic_bezier(0.4, 0.0, 0.6, 1.0),
-            (0.4, 0.0),
-            (0.6, 1.0),
-        ),
-        (
-            Easing::cubic_bezier(0.8, 0.0, 1.0, 1.0),
-            (0.8, 0.0),
-            (1.0, 1.0),
-        ),
+        // `animate-pulse`, and the rising half of `animate-bounce`. The falling
+        // half is `EASE_OUT`, already above.
+        (Easing::PULSE, (0.4, 0.0), (0.6, 1.0)),
+        (Easing::BOUNCE_UP, (0.8, 0.0), (1.0, 1.0)),
     ] {
         let Easing::Bezier(baked) = baked else {
             panic!("a cubic-bezier easing must use the bezier arm: {baked:?}")

@@ -1,6 +1,7 @@
 //! The class dispatcher: maps a single Tailwind utility class onto
 //! [`Styles`].
 
+use crate::animate::try_animate;
 use crate::color::{ColorKind, ColorValue, parse_color};
 use crate::shadow::{set_bare_box_shadow, try_shadow};
 use crate::style::{NodeProp, Styles};
@@ -183,6 +184,11 @@ pub const KNOWN_EXACT: &[&str] = &[
     "ease-out",
     "ease-in-out",
     "ease-initial",
+    "animate-spin",
+    "animate-ping",
+    "animate-pulse",
+    "animate-bounce",
+    "animate-none",
     "italic",
     "not-italic",
     "font-thin",
@@ -434,10 +440,13 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
         return result;
     }
 
-    // The transition families collide with nothing, but they are grouped with
-    // the interceptor above because they too are whole families dispatched from
-    // one module rather than one prefix at a time.
+    // The motion families collide with nothing, but they are grouped with the
+    // interceptor above because they too are whole families dispatched from one
+    // module rather than one prefix at a time.
     if let Some(result) = try_transition(s, class) {
+        return result;
+    }
+    if let Some(result) = try_animate(s, class) {
         return result;
     }
 

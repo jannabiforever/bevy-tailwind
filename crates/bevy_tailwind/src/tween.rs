@@ -81,6 +81,13 @@ impl Easing {
     /// what `ease-initial` resets the timing function to. Not the same curve as
     /// [`Easing::EASE_IN_OUT`], despite both being described as "ease in out".
     pub const EASE: Self = Self::cubic_bezier(0.25, 0.1, 0.25, 1.0);
+    /// `animate-pulse`'s curve — `cubic-bezier(0.4, 0, 0.6, 1)`, applied to
+    /// each half of the fade (`theme.css:440`).
+    pub const PULSE: Self = Self::cubic_bezier(0.4, 0.0, 0.6, 1.0);
+    /// The rising half of `animate-bounce` — `cubic-bezier(0.8, 0, 1, 1)`,
+    /// declared inside the `0%` keyframe, so it governs the segment that
+    /// *starts* there. The falling half uses [`Easing::EASE_OUT`].
+    pub const BOUNCE_UP: Self = Self::cubic_bezier(0.8, 0.0, 1.0, 1.0);
 
     /// How far along the value is, given how far along the time is.
     ///

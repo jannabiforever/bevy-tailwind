@@ -3,6 +3,7 @@
 use bevy::ecs::component::Component;
 use bevy::ui::Interaction;
 
+use crate::animate::{Animate, AnimateBase, AnimatePhase};
 use crate::slot::Set;
 use crate::state::{TwState, VARIANT_COUNT};
 use crate::tween::{Transition, Tweens};
@@ -41,7 +42,7 @@ use crate::tween::{Transition, Tweens};
 /// state change and is then overwritten by the cascade. Slots no class names
 /// are never touched.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
-#[require(Interaction, TwState, Tweens)]
+#[require(Interaction, TwState, Tweens, AnimatePhase, AnimateBase)]
 pub struct TwStyle {
     /// The style with no variant active, total over the slot union.
     pub base: &'static [Set],
@@ -53,6 +54,14 @@ pub struct TwStyle {
     /// `transition-*` / `duration-*` / `delay-*` / `ease-*`. `None` — which is
     /// also what `transition-none` means — writes every change immediately.
     pub transition: Option<Transition>,
+    /// The keyframe loop running on this entity, from `animate-*`. `None` —
+    /// which is also what `animate-none` means — leaves the animated slots
+    /// alone entirely.
+    ///
+    /// An animation is not a state, so it is unaffected by `variants`, and it
+    /// runs *after* `transition`: in CSS an animation on a property wins over
+    /// a transition on the same one.
+    pub animate: Option<Animate>,
 }
 
 impl TwStyle {
@@ -71,15 +80,23 @@ impl TwStyle {
             base,
             variants,
             transition: None,
+            animate: None,
         }
     }
 
     /// The same style, with its changes travelling under `transition`.
     pub const fn with_transition(self, transition: Transition) -> Self {
         Self {
-            base: self.base,
-            variants: self.variants,
             transition: Some(transition),
+            ..self
+        }
+    }
+
+    /// The same style, with `animate` looping on top of it.
+    pub const fn with_animate(self, animate: Animate) -> Self {
+        Self {
+            animate: Some(animate),
+            ..self
         }
     }
 }
@@ -89,7 +106,7 @@ mod tests {
     use bevy::color::palettes::tailwind as palette;
     use bevy::color::{Color, Srgba};
     use bevy::ecs::world::World;
-    use bevy::ui::{Node, Val};
+    use bevy::ui::{Node, UiTransform, Val};
 
     use super::*;
     use crate::slot::{Slot, SlotValue};
@@ -115,6 +132,7 @@ mod tests {
             base: BASE,
             variants: [None, Some(HOVER), None, None, None],
             transition: Some(Transition::DEFAULT),
+            animate: Some(Animate::Spin),
         };
         assert_eq!(STYLE.base.len(), 2);
         assert_eq!(STYLE.variants[VariantIdx::Hover.index()], Some(HOVER));
@@ -125,8 +143,16 @@ mod tests {
             VIA_NEW.transition, None,
             "a style transitions nothing by default"
         );
+        assert_eq!(VIA_NEW.animate, None, "and animates nothing");
         const TWEENED: TwStyle = VIA_NEW.with_transition(Transition::DEFAULT);
         assert_eq!(TWEENED.transition, Some(Transition::DEFAULT));
+        const SPINNING: TwStyle = TWEENED.with_animate(Animate::Spin);
+        assert_eq!(SPINNING.animate, Some(Animate::Spin));
+        assert_eq!(
+            SPINNING.transition,
+            Some(Transition::DEFAULT),
+            "the two are independent"
+        );
     }
 
     #[test]
@@ -147,6 +173,24 @@ mod tests {
         assert!(
             world.get::<Tweens>(entity).is_some_and(Tweens::is_empty),
             "and the in-flight tween list a transition needs"
+        );
+        assert_eq!(
+            world.get::<AnimatePhase>(entity),
+            Some(&AnimatePhase::default()),
+            "and the two an animation needs"
+        );
+        assert_eq!(
+            world.get::<AnimateBase>(entity),
+            Some(&AnimateBase::default())
+        );
+        // `UiTransform` is *not* required here, and does not need to be: `Node`
+        // already requires it (`bevy_ui-0.19.0/src/ui_node.rs:472-486`), so
+        // every UI node an animation could move has one, and a `TwStyle` on
+        // something that is not a UI node does not gain a transform it has no
+        // use for.
+        assert!(
+            world.get::<UiTransform>(entity).is_some(),
+            "the transform the spin and bounce animations write comes from Node"
         );
     }
 

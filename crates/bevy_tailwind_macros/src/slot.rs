@@ -197,6 +197,13 @@ pub fn variant_sets(
              `delay-*` and `ease-*` go in the base classes",
         );
     }
+    if styles.animate.is_some() {
+        return not_variantable(
+            "an animation belongs to the entity rather than to one of its states — it runs \
+             on its own clock rather than in response to anything, so `animate-*` goes in \
+             the base classes",
+        );
+    }
     if styles.text_justify.is_some() {
         return not_variantable(
             "it sets `TextLayout`, which does not implement `PartialEq`, so a write \
@@ -348,6 +355,8 @@ mod tests {
             ("w-64", "layout property"),
             ("p-4", "layout property"),
             ("flex", "layout property"),
+            ("transition-colors", "belongs to the entity"),
+            ("animate-spin", "own clock"),
         ] {
             let message = rejection(utility);
             assert!(

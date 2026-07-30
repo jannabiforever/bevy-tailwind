@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
+use crate::animate::Animation;
 use crate::color::{ColorKind, ColorValue};
 use crate::shadow::{BoxShadowScale, TextShadowScale, box_shadow_tokens, text_shadow_tokens};
 use crate::transition::{Easing, TransitionProps};
@@ -150,6 +151,10 @@ pub struct Styles {
     pub delay: Option<f32>,
     /// `ease-*`.
     pub easing: Option<Easing>,
+    /// Which keyframe loop `animate-*` runs. `None` means no `animate-*` class
+    /// was named at all, which is not the same as [`Animation::None`] — the
+    /// latter overrides an earlier `animate-spin`.
+    pub animate: Option<Animation>,
 }
 
 impl Styles {

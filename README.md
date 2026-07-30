@@ -25,9 +25,9 @@ plain Bevy component bundle — no runtime parsing and no stylesheet assets. The
 example above expands to ordinary `Node`, `BackgroundColor`, `BorderColor`,
 `TextFont`, `TextLayout`, and `TextColor` values, exactly as if you had written
 them out by hand. State variants (`hover:`, `active:`, `focus:`,
-`focus-visible:`, `focus-within:`) and transitions (`transition-*`) add one
-component of `&'static` lookup tables and a short `PostUpdate` chain;
-everything else needs no systems at all.
+`focus-visible:`, `focus-within:`), transitions (`transition-*`) and animations
+(`animate-*`) add one component of `&'static` lookup tables and a short
+`PostUpdate` chain; everything else needs no systems at all.
 
 Misspell a class and your code doesn't compile:
 
@@ -72,7 +72,7 @@ component, or `()` for an empty string):
 | 9 | `BoxShadow` | `shadow-*` |
 | 10 | `TextShadow` | `text-shadow-*` |
 | 11 | `Outline` | `outline-*` |
-| 12 | `TwStyle` | `hover:*`, `active:*`, `focus*:*`, `transition-*` — the baked state-variant tables and transition timing |
+| 12 | `TwStyle` | `hover:*`, `active:*`, `focus*:*`, `transition-*`, `animate-*` — the baked state-variant tables, transition timing and keyframe loop |
 
 The order is a stable part of the API — components added in future releases are
 **appended**, never inserted — so destructuring the tuple by position keeps
@@ -279,9 +279,11 @@ cannot be checked against what is already there), `hover:text-xl` /
 text), `hover:grid-cols-3` (grid track lists are `Vec`s and cannot be baked into
 a `'static` table), `hover:shadow-lg` (`BoxShadow` owns a `Vec`, so writing it
 allocates), and layout utilities like `hover:w-64` (v1 variants are paint-only,
-so a state change never triggers a layout pass). Stacked variants
-(`hover:focus:`), `group-*:` / `peer-*:`, arbitrary `[&:hover]:` selectors and
-breakpoints (`md:`) are rejected the same way.
+so a state change never triggers a layout pass). `hover:transition-colors` and
+`hover:animate-spin` are rejected for a different reason: both describe the
+entity rather than one of its states. Stacked variants (`hover:focus:`),
+`group-*:` / `peer-*:`, arbitrary `[&:hover]:` selectors and breakpoints (`md:`)
+are rejected the same way.
 
 One wrinkle worth knowing: the cascade **writes** components, it never inserts
 them, so a variant can only move a component the entity already has. That is
@@ -597,6 +599,109 @@ then `time.advance_by(..)` between `schedule.run(..)` calls, with
 `drive_transitions` chained after `apply_tw_style`. `tests/transitions.rs` is
 written that way throughout.
 
+### Animations
+
+| Utility | Means |
+|---------|-------|
+| `animate-spin` | one clockwise turn a second, linear — `UiTransform::rotation` |
+| `animate-ping` | scale to 2× while fading out over three quarters of a second, then hold |
+| `animate-pulse` | fade to half opacity and back, over two seconds |
+| `animate-bounce` | hop up by a quarter of the node's own height and fall back, once a second |
+| `animate-none` | emits nothing |
+
+```rust
+use bevy_tailwind::tailwind;
+
+let _ = tailwind!("size-8 rounded-full border-2 border-sky-500 animate-spin");
+let _ = tailwind!("size-3 rounded-full bg-sky-400 animate-ping");
+```
+
+An animation needs no variant and nothing to react to: it runs on its own clock
+from the moment the entity appears. Each one starts *when its entity does*
+rather than at a shared epoch, so two spinners spawned a frame apart are a frame
+out of step — as in CSS, and because the alternative looks mechanical.
+
+Everything rides in the `TwStyle` that variants already emit, so animations add
+no component to the tuple either. The phase offset and the opacity reference
+arrive through `#[require]`, and `UiTransform` — which the spin, ping and bounce
+keyframes write — comes from `Node`, which already requires it.
+
+The periods, curves and keyframes are upstream's, down to the detail that
+`animate-bounce` uses a *different* curve each way (`cubic-bezier(0.8,0,1,1)`
+rising, `cubic-bezier(0,0,0.2,1)` falling) because its `@keyframes` block
+declares a timing function inside each keyframe. `animate-ping`'s travel
+finishes at 75% and the last quarter holds, which is what makes the ripple pause
+before it restarts.
+
+#### The opacity caveat
+
+**Bevy 0.19 has no opacity concept.** There is no `Opacity` component and
+nothing on `Node`; the word does not appear in `bevy_ui`'s source. So
+`animate-pulse` and `animate-ping` fade the **alpha of each paint component on
+the entity** — `BackgroundColor`, each `BorderColor` side, `TextColor` and
+`Outline::color`.
+
+That is not the same thing as CSS `opacity`, and the difference is visible:
+CSS composites the whole subtree, so a faded parent fades its children too. Here
+it does not — a pulsing container leaves its text at full strength. Put the
+animation on the leaves you actually want to fade. `BoxShadow` is left out
+entirely: its layer stack owns a `Vec`, so fading it would allocate every frame.
+
+The fade is a *proportion* of each slot's own opacity, captured when the style
+appears and re-captured whenever a variant resolves that slot. So
+`bg-red-500/40 animate-pulse` pulses between 40% and 20%, not between 100% and
+50%, and `animate-pulse hover:bg-red-500/40` follows the hover rather than
+drifting.
+
+#### Behaviours worth knowing before you meet them
+
+- **An animation beats a transition on the same slot**, matching CSS. The
+  drivers run in that order, so `animate-pulse transition-colors` lets the
+  transition move the hue while the animation owns the alpha.
+- **An animation belongs to the entity, not to one of its states.**
+  `hover:animate-spin` is a compile error; `animate-*` goes in the base classes,
+  like `transition-*`.
+- **`animate-bounce` writes percentages, always.** `translateY` resolves against
+  the node's own height, exactly as in CSS — and the `transform: none` keyframe
+  is emitted as `Val::Percent(0)`, never `Val::ZERO`, because that is `Px(0)`
+  and a single px frame would make every later transition on the slot snap.
+- **Replacing a `TwStyle` wholesale does not restart the clock.** The phase is
+  captured when the component is *added*, so an animation swapped in later
+  inherits the phase of the one it replaced.
+- **No custom `@keyframes`.** `animate-[wiggle_1s_infinite]` is rejected: a
+  class string has nowhere to put the keyframe body it names, and a proc-macro
+  has nowhere to put a keyframe DSL.
+
+Testing one headlessly needs the same hand-advanced `Time` as a transition, plus
+`world.add_observer(on_add_animate)` — that is what the plugin registers to
+start an entity's clock. `tests/animations.rs` is written that way throughout.
+
+## Runtime requirements
+
+Most of the crate is pure codegen and needs nothing at all. This is the whole
+list of what the parts that *do* need something need:
+
+| Feature | Cargo features | `TailwindPlugin` | Camera + window | Extra wiring |
+|---------|----------------|------------------|-----------------|--------------|
+| Layout, colors, text, borders, radius, outlines | none | no | to *see* it | none |
+| `shadow-*` / `text-shadow-*` | bevy's `bevy_ui_render` (on by default) | no | to *see* it | none |
+| `hover:` / `active:` | none | **yes** | **yes** — `ui_focus_system` reads the primary window's cursor | none |
+| `focus:` / `focus-within:` | `bevy_tailwind/focus` (on by default) → bevy's `bevy_input_focus` | **yes** | to *see* it | something must focus the node: `AutoFocus`, or `TabNavigationPlugin` + `TabGroup` + `TabIndex`, or your own `InputFocus::set` |
+| `focus-visible:` | as above | **yes** | to *see* it | as above, **and** `InputFocusVisible` must be true — only `TabNavigationPlugin`'s keyboard handler ever sets it |
+| click-to-focus | as above, **plus** bevy's `bevy_picking` | **yes** | **yes** | as above |
+| `transition-*` | none | **yes** | to *see* it | `TimePlugin` (in both `MinimalPlugins` and `DefaultPlugins`) |
+| `animate-*` | none | **yes** | to *see* it | `TimePlugin`, as above |
+
+Two notes that the table cannot hold:
+
+- **Without `TailwindPlugin`, none of the runtime features fail — they simply
+  never fire.** The base style still spawns, and a `hover:` class is inert. That
+  is deliberate: a class string has to compile and spawn the same way whether or
+  not the app that hosts it has a runtime.
+- **`TabNavigationPlugin` is not in `DefaultPlugins`**, and nothing in Bevy
+  inserts a `TabIndex` for you. That is the single most common reason a `focus:`
+  class appears to do nothing; see [Making focus work](#making-focus-work).
+
 ## Values
 
 - **Spacing scale** is Tailwind's: one unit = 4px (`p-4` = 16px), `p-px` = 1px,
@@ -621,9 +726,13 @@ written that way throughout.
   [State variants](#state-variants) for the list and the reason for each.
 - Stacked variants (`hover:focus:`), `group-*:` / `peer-*:`, arbitrary variants
   (`[&:hover]:`) and responsive breakpoints (`md:`).
-- Gradients, and keyframe animations (`animate-spin`, `animate-pulse`, …).
+- Gradients.
+- Custom animations (`animate-[wiggle_1s_infinite]`) — the four built-in
+  keyframe loops only; see [Animations](#animations).
 - `transition-transform` (no transform utilities yet), `transition-discrete`,
   and per-property transition lists — see [Transitions](#transitions).
+- `motion-safe:` / `motion-reduce:` — Bevy 0.19 exposes no reduced-motion
+  signal to read.
 - Arbitrary shadows (`shadow-[0_2px_4px_rgba(0,0,0,0.3)]`) — the scale only.
 - Font families (`font-sans`) — fonts are assets in Bevy.
 - `w-min`/`w-max`/`w-fit` — Bevy's `Val` has no content-based sizing.

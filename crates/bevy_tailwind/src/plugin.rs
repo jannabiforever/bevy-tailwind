@@ -8,6 +8,7 @@ use bevy::ecs::system::{Local, Query, Res};
 use bevy::time::Time;
 use bevy::ui::UiSystems;
 
+use crate::animate::{Animate, AnimateBase, drive_animations, on_add_animate, resnapshot};
 use crate::slot::{SLOT_COUNT, Set, Slot, SlotValue};
 use crate::state::{TwState, VariantIdx, sync_interaction};
 use crate::style::TwStyle;
@@ -17,7 +18,7 @@ use crate::write::{Targets, TargetsQuery, read_slot, write_slot};
 /// The phases `bevy_tailwind` runs in, so you can order your own systems
 /// around them.
 ///
-/// Both run in `PostUpdate`, chained, before `bevy_ui` touches anything.
+/// All of them run in `PostUpdate`, chained, before `bevy_ui` touches anything.
 #[derive(SystemSet, Clone, PartialEq, Eq, Hash, Debug)]
 pub enum TailwindSystems {
     /// Variant state is mirrored into
@@ -31,12 +32,17 @@ pub enum TailwindSystems {
     /// In-flight tweens are advanced and written. After this, everything holds
     /// this frame's values.
     Transition,
+    /// Keyframe loops are played, overwriting whatever the two phases above
+    /// wrote into the slots they animate. Last, because in CSS an animation on
+    /// a property beats a transition on the same one.
+    Animate,
 }
 
-/// Makes state-variant classes do something.
+/// Makes state variants, transitions and animations do something.
 ///
-/// Without it, a class string with state variants still compiles and still
-/// spawns its base style — the variants simply never fire.
+/// Without it, a class string that uses them still compiles and still spawns
+/// its base style — the variants simply never fire, nothing travels, and
+/// nothing loops.
 ///
 /// ```no_run
 /// use bevy::prelude::*;
@@ -82,6 +88,7 @@ impl Plugin for TailwindPlugin {
                 TailwindSystems::Sync,
                 TailwindSystems::Apply,
                 TailwindSystems::Transition,
+                TailwindSystems::Animate,
             )
                 .chain()
                 .before(UiSystems::Prepare)
@@ -95,8 +102,13 @@ impl Plugin for TailwindPlugin {
                 sync_interaction.in_set(TailwindSystems::Sync),
                 apply_tw_style.in_set(TailwindSystems::Apply),
                 drive_transitions.in_set(TailwindSystems::Transition),
+                drive_animations.in_set(TailwindSystems::Animate),
             ),
-        );
+        )
+        // Starts an animated entity's clock and captures the opacity it counts
+        // as full. Both have to happen when the style arrives rather than on
+        // the first frame it is played, which is what makes this an observer.
+        .add_observer(on_add_animate);
 
         // The focus mirror is the *only* feature-gated thing in the crate, and
         // it is a second system in the same set rather than a change to the
@@ -127,16 +139,19 @@ impl Plugin for TailwindPlugin {
     }
 }
 
-/// A style, the state it resolves against, its in-flight tweens, and every
-/// component a cascade can write into.
+/// A style, the state it resolves against, its in-flight tweens, the opacity
+/// reference of any animation on it, and every component a cascade can write
+/// into.
 ///
 /// The style is a `Ref` so the cascade can tell a spawn from a state change:
-/// see [`apply_tw_style`]. `Tweens` is optional only for robustness —
-/// `TwStyle` requires it — and its absence means "write everything directly".
+/// see [`apply_tw_style`]. `Tweens` and `AnimateBase` are optional only for
+/// robustness — `TwStyle` requires both — and their absence means "write
+/// everything directly" and "do not re-reference" respectively.
 type StyleAndTargets = (
     Ref<'static, TwStyle>,
     &'static TwState,
     Option<&'static mut Tweens>,
+    Option<&'static mut AnimateBase>,
     TargetsQuery,
 );
 
@@ -178,11 +193,22 @@ type StateOrStyleChanged = Or<(Changed<TwState>, Changed<TwStyle>)>;
 /// Nothing travels on the frame the style appears: a transition describes how
 /// a value *changes*, and an entity's first style is not a change. That is CSS's
 /// rule too, and it is why the style is queried as a `Ref`.
+///
+/// # Where animations plug in
+///
+/// Only to be told what "fully opaque" now means. `animate-pulse` and
+/// `animate-ping` fade a *proportion* of each paint slot's alpha, so every
+/// alpha this resolves is recorded in
+/// [`AnimateBase`](crate::AnimateBase) before it is written or retargeted.
+/// Otherwise a variant that changed the color would leave the animation
+/// scaling it by whatever opacity the entity happened to spawn with.
+/// [`drive_animations`](crate::drive_animations) then overwrites whatever this
+/// wrote into the slots it animates, which is CSS's precedence.
 pub fn apply_tw_style(
     mut scratch: Local<[Option<SlotValue>; SLOT_COUNT]>,
     mut query: Query<StyleAndTargets, StateOrStyleChanged>,
 ) {
-    for (style, state, mut tweens, target_components) in &mut query {
+    for (style, state, mut tweens, mut animate_base, target_components) in &mut query {
         scratch.fill(None);
         // `base` is total over the slot union, so every slot any variant can
         // touch gets a value here — that is what makes reverting a plain write.
@@ -196,10 +222,19 @@ pub fn apply_tw_style(
         }
 
         let transition = style.transition.filter(|_| !style.is_added());
+        // A fading animation scales each paint slot's alpha by the one the
+        // class asked for, so the cascade has to hand it every alpha it
+        // resolves — otherwise `animate-pulse hover:bg-red-500` would pulse the
+        // hovered color around the *unhovered* one's opacity.
+        let fades = style.animate.is_some_and(Animate::fades);
         let mut targets = Targets::new(target_components);
         for (index, resolved) in scratch.iter().enumerate() {
             let Some(value) = *resolved else { continue };
             let slot = Slot::ALL[index];
+
+            if fades && let Some(base) = animate_base.as_mut() {
+                resnapshot(base, slot, value);
+            }
 
             if let Some(transition) = transition.as_ref()
                 && transition.covers(slot)

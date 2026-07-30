@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
+use crate::animate;
 use crate::color::{ColorKind, ColorValue};
 use crate::krate;
 use crate::slot::{self, Slot, SlotExpr};
@@ -34,12 +35,12 @@ use crate::variant::{VARIANT_COUNT, Variant};
 /// exactly as they do in the base accumulator.
 pub type VariantSets = BTreeMap<Slot, SlotExpr>;
 
-/// Emits `TwStyle`, or `None` when the class string used neither a variant nor
-/// a transition.
+/// Emits `TwStyle`, or `None` when the class string used no variant, no
+/// transition and no animation.
 ///
-/// A class string with no variants and no transition must expand
-/// byte-identically to what it expanded to before either existed, which is what
-/// the `None` here buys.
+/// A class string with none of the three must expand byte-identically to what
+/// it expanded to before any of them existed, which is what the `None` here
+/// buys.
 pub fn tw_style_tokens(
     base: &Styles,
     variants: &[VariantSets; VARIANT_COUNT],
@@ -47,16 +48,19 @@ pub fn tw_style_tokens(
     // A transition with no variants has nothing to travel *between* today, but
     // it is still emitted: it costs one `Option` in a component that is already
     // there, and dropping it would make adding a `hover:` later change more
-    // than the hover.
+    // than the hover. An animation needs no variants at all — `animate-spin`
+    // on its own is the common case.
     //
     // Decided before the crate path is resolved, because resolving it reads the
     // caller's manifest — a cost no class string should pay for a component it
     // is not going to emit.
-    if variants.iter().all(BTreeMap::is_empty) && !transition::emits(base) {
+    if variants.iter().all(BTreeMap::is_empty) && !transition::emits(base) && !animate::emits(base)
+    {
         return None;
     }
     let krate = krate::bevy_tailwind();
     let transition = transition::tokens(base, &krate);
+    let animate = animate::tokens(base, &krate);
 
     // Invariant 1: the base covers every slot any variant can touch.
     let union: BTreeSet<Slot> = variants
@@ -104,18 +108,26 @@ pub fn tw_style_tokens(
         slots.push(quote!(::core::option::Option::Some(#name)));
     }
 
-    let transition = match transition {
-        Some(transition) => quote!(::core::option::Option::Some(#transition)),
-        None => quote!(::core::option::Option::None),
-    };
+    let transition = optional(transition);
+    let animate = optional(animate);
     Some(quote!({
         #(#tables)*
         #krate::TwStyle {
             base: #base_name,
             variants: [#(#slots),*],
             transition: #transition,
+            animate: #animate,
         }
     }))
+}
+
+/// `Some(value)` or `None`, spelled so that the expansion compiles wherever the
+/// caller has put it — including a module with its own `Option` in scope.
+fn optional(value: Option<TokenStream>) -> TokenStream {
+    match value {
+        Some(value) => quote!(::core::option::Option::Some(#value)),
+        None => quote!(::core::option::Option::None),
+    }
 }
 
 /// Makes sure an entity whose variants write an outline actually has one.

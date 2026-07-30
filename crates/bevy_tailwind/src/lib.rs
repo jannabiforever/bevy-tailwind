@@ -39,7 +39,8 @@
 //! 9. `BoxShadow` — from `shadow-*`
 //! 10. `TextShadow` — from `text-shadow-*`
 //! 11. `Outline` — from `outline-*`
-//! 12. [`TwStyle`] — from `hover:*`, `active:*`, `focus*:*`, `transition-*`
+//! 12. [`TwStyle`] — from `hover:*`, `active:*`, `focus*:*`, `transition-*`,
+//!     `animate-*`
 //!
 //! Only what you name is emitted: `tailwind!("bg-red-500")` is just a
 //! `BackgroundColor`, and `tailwind!("flex")` is just a `Node`.
@@ -277,12 +278,50 @@
 //! - **A transition extends the ownership contract in time.** While a slot is
 //!   travelling it is written every frame, so a write of your own into it is
 //!   overwritten for the length of the transition rather than for one frame.
+//!
+//! # Animations
+//!
+//! `animate-spin`, `animate-ping`, `animate-pulse` and `animate-bounce` run
+//! Tailwind's four built-in keyframe loops, at their own periods and curves:
+//!
+//! ```rust,no_run
+//! # use bevy_tailwind::tailwind;
+//! let _ = tailwind!("size-8 rounded-full border-2 border-sky-500 animate-spin");
+//! let _ = tailwind!("size-3 rounded-full bg-sky-400 animate-ping");
+//! ```
+//!
+//! They need no variant and nothing to react to — a loop runs on its own clock
+//! from the moment the entity appears — but they ride in the same [`TwStyle`],
+//! so the component tuple does not grow. `animate-none` emits nothing at all.
+//! Per-entity state ([`AnimatePhase`], [`AnimateBase`]) arrives through
+//! `#[require]`; `UiTransform`, which the spin, ping and bounce keyframes
+//! write, comes from `Node`, which already requires it.
+//!
+//! Each animation starts when its entity does rather than at a shared epoch, so
+//! spinners spawned a frame apart are a frame out of step, as in CSS.
+//!
+//! Three things to know:
+//!
+//! - **There is no opacity in Bevy 0.19.** No `Opacity` component, nothing on
+//!   `Node`. So `animate-pulse` and `animate-ping` fade the *alpha of each
+//!   paint component on the entity* — background, border sides, text color,
+//!   outline color. Unlike CSS `opacity`, that does not composite the subtree:
+//!   a faded parent leaves its children at full strength. Fade the leaves.
+//! - **`animate-*` beats `transition-*` on the same slot**, matching CSS, so an
+//!   animation overwrites whatever a transition wrote that frame. What the
+//!   animation does *not* touch still transitions normally: `animate-pulse`
+//!   owns the alpha while `transition-colors` moves the hue underneath it.
+//! - **An animation is a property of the entity, not of one of its states**, so
+//!   `hover:animate-spin` is a compile error — `animate-*` goes in the base
+//!   classes. There is no way to spell a custom `@keyframes` either; a class
+//!   string has nowhere to put one.
 
 // So that this crate's own tests and examples can compile macro output that
 // names `::bevy_tailwind::*` — inside `src/`, the crate is otherwise only
 // reachable as `crate`. Doctests link by name and do not need it.
 extern crate self as bevy_tailwind;
 
+mod animate;
 mod plugin;
 mod slot;
 mod state;
@@ -290,6 +329,7 @@ mod style;
 mod tween;
 mod write;
 
+pub use animate::{Animate, AnimateBase, AnimatePhase, drive_animations, on_add_animate};
 pub use bevy_tailwind_macros::tailwind;
 pub use plugin::{TailwindPlugin, TailwindSystems, apply_tw_style, drive_transitions};
 pub use slot::{PropMask, SLOT_COUNT, Set, Slot, SlotValue};

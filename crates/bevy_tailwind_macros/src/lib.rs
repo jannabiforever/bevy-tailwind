@@ -8,6 +8,7 @@
 //!
 //! [`bevy_tailwind`]: https://docs.rs/bevy_tailwind
 
+mod animate;
 mod class;
 mod color;
 mod krate;
@@ -37,8 +38,9 @@ use variant::VARIANT_COUNT;
 ///
 /// State variants (`hover:`, `active:`, `focus:`, `focus-visible:`,
 /// `focus-within:`) add one more component, `bevy_tailwind::TwStyle`, holding
-/// the baked style tables that crate's plugin cascades at runtime. `transition-*`
-/// rides in the same component, so it costs nothing further.
+/// the baked style tables that crate's plugin cascades at runtime.
+/// `transition-*` and `animate-*` ride in the same component, so they cost
+/// nothing further.
 ///
 /// See the [`bevy_tailwind`](https://docs.rs/bevy_tailwind) crate
 /// documentation for the supported classes, the emitted order, and the value
@@ -115,14 +117,14 @@ mod tests {
         // variant names the radius, so it stays an ordinary `Node` field.
         (
             "bg-slate-800 rounded-lg hover:bg-slate-700 active:bg-slate-900",
-            "(:: bevy :: ui :: Node { border_radius : :: bevy :: ui :: BorderRadius { top_left : :: bevy :: ui :: Val :: Px (8f32) , top_right : :: bevy :: ui :: Val :: Px (8f32) , bottom_right : :: bevy :: ui :: Val :: Px (8f32) , bottom_left : :: bevy :: ui :: Val :: Px (8f32) , } , .. :: bevy :: ui :: Node :: DEFAULT } , :: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; const ACTIVE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_900))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (ACTIVE)] , transition : :: core :: option :: Option :: None , } })",
+            "(:: bevy :: ui :: Node { border_radius : :: bevy :: ui :: BorderRadius { top_left : :: bevy :: ui :: Val :: Px (8f32) , top_right : :: bevy :: ui :: Val :: Px (8f32) , bottom_right : :: bevy :: ui :: Val :: Px (8f32) , bottom_left : :: bevy :: ui :: Val :: Px (8f32) , } , .. :: bevy :: ui :: Node :: DEFAULT } , :: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; const ACTIVE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_900))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (ACTIVE)] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } })",
         ),
         // No base class for the slot the variant names: the base table is
         // padded from the runtime's own default, which is what reverting
         // writes back.
         (
             "hover:bg-red-500",
-            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , } }",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } }",
         ),
         // A `Val` slot and a non-promotable color in one variant — and the
         // invisible `Outline` the variant drags in, because nothing in Bevy
@@ -131,13 +133,13 @@ mod tests {
         // component pad is computed after the table, so the two never merge.
         (
             "focus-visible:outline-2 focus-visible:outline-[#22ccff]/50",
-            "(:: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (0f32) , offset : :: bevy :: ui :: Val :: Px (0f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE) , } , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: Slot :: OutlineWidth . default_value ()) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: Slot :: OutlineColor . default_value ()) ,] ; const FOCUS_VISIBLE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (2f32))) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: srgba (0.13333334f32 , 0.8f32 , 1f32 , 0.5f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (FOCUS_VISIBLE) , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , } })",
+            "(:: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (0f32) , offset : :: bevy :: ui :: Val :: Px (0f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE) , } , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: Slot :: OutlineWidth . default_value ()) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: Slot :: OutlineColor . default_value ()) ,] ; const FOCUS_VISIBLE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (2f32))) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: srgba (0.13333334f32 , 0.8f32 , 1f32 , 0.5f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (FOCUS_VISIBLE) , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } })",
         ),
         // The same variant over a base that already names an outline: the pad
         // stays out of the way and the base class's own values are emitted.
         (
             "outline-hidden focus-visible:outline-sky-500",
-            "(:: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (2f32) , offset : :: bevy :: ui :: Val :: Px (2f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE) , } , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE))) ,] ; const FOCUS_VISIBLE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SKY_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (FOCUS_VISIBLE) , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , } })",
+            "(:: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (2f32) , offset : :: bevy :: ui :: Val :: Px (2f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE) , } , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE))) ,] ; const FOCUS_VISIBLE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SKY_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (FOCUS_VISIBLE) , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } })",
         ),
         // Two variants over disjoint slots: the base is padded across
         // the union of both, while each variant table stays sparse. A
@@ -145,25 +147,25 @@ mod tests {
         // slots the moment they were live together.
         (
             "hover:bg-slate-700 active:rounded-2xl",
-            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: Slot :: RadiusTopLeft . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: Slot :: RadiusTopRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: Slot :: RadiusBottomRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: Slot :: RadiusBottomLeft . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; const ACTIVE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (ACTIVE)] , transition : :: core :: option :: Option :: None , } }",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: Slot :: RadiusTopLeft . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: Slot :: RadiusTopRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: Slot :: RadiusBottomRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: Slot :: RadiusBottomLeft . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; const ACTIVE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (ACTIVE)] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } }",
         ),
         // `ZIndex` is the one slot whose runtime arm is not the obvious one.
         (
             "hover:z-50",
-            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: ZIndex , :: bevy_tailwind :: Slot :: ZIndex . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: ZIndex , :: bevy_tailwind :: SlotValue :: F32 (50f32)) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , } }",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: ZIndex , :: bevy_tailwind :: Slot :: ZIndex . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: ZIndex , :: bevy_tailwind :: SlotValue :: F32 (50f32)) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } }",
         ),
         // The canonical transition: one property list named, the duration and
         // the curve filled in from Tailwind's defaults so that the expansion
         // says what it does rather than deferring to the runtime.
         (
             "bg-slate-800 hover:bg-slate-700 transition-colors",
-            "(:: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: COLORS , duration : 0.15f32 , delay : 0f32 , easing : :: bevy_tailwind :: Easing :: EASE_IN_OUT , }) , } })",
+            "(:: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: COLORS , duration : 0.15f32 , delay : 0f32 , easing : :: bevy_tailwind :: Easing :: EASE_IN_OUT , }) , animate : :: core :: option :: Option :: None , } })",
         ),
         // All four slots named, and bare `transition`'s property list — which
         // covers everything paint-like and nothing that moves the layout.
         (
             "transition duration-200 delay-75 ease-out hover:bg-red-500",
-            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: DEFAULT , duration : 0.2f32 , delay : 0.075f32 , easing : :: bevy_tailwind :: Easing :: EASE_OUT , }) , } }",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: DEFAULT , duration : 0.2f32 , delay : 0.075f32 , easing : :: bevy_tailwind :: Easing :: EASE_OUT , }) , animate : :: core :: option :: Option :: None , } }",
         ),
         // An arbitrary curve becomes a `const fn` call whose arguments are
         // literals — the coefficients are computed inside it, at compile time,
@@ -172,7 +174,7 @@ mod tests {
         // radius: it is the only one covering the layout group.
         (
             "transition-all ease-[cubic-bezier(0.68,-0.55,0.27,1.55)] hover:rounded-2xl",
-            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: Slot :: RadiusTopLeft . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: Slot :: RadiusTopRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: Slot :: RadiusBottomRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: Slot :: RadiusBottomLeft . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: ALL , duration : 0.15f32 , delay : 0f32 , easing : :: bevy_tailwind :: Easing :: cubic_bezier (0.68f32 , - 0.55f32 , 0.27f32 , 1.55f32) , }) , } }",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: Slot :: RadiusTopLeft . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: Slot :: RadiusTopRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: Slot :: RadiusBottomRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: Slot :: RadiusBottomLeft . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: ALL , duration : 0.15f32 , delay : 0f32 , easing : :: bevy_tailwind :: Easing :: cubic_bezier (0.68f32 , - 0.55f32 , 0.27f32 , 1.55f32) , }) , animate : :: core :: option :: Option :: None , } }",
         ),
         // A transition with no variants: the base table is empty, because it is
         // the union of the variants' slots and there are none. The component is
@@ -180,14 +182,35 @@ mod tests {
         // hover. The escape hatch onto Bevy's own easing library rides along.
         (
             "transition-colors ease-[bevy:ElasticOut]",
-            "{ const BASE : & [:: bevy_tailwind :: Set] = & [] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: COLORS , duration : 0.15f32 , delay : 0f32 , easing : :: bevy_tailwind :: Easing :: Function (:: bevy :: math :: curve :: EaseFunction :: ElasticOut) , }) , } }",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: COLORS , duration : 0.15f32 , delay : 0f32 , easing : :: bevy_tailwind :: Easing :: Function (:: bevy :: math :: curve :: EaseFunction :: ElasticOut) , }) , animate : :: core :: option :: Option :: None , } }",
         ),
         // `transition-none` names an empty property list, so no `Transition` is
         // emitted at all and the timing class alongside it is inert rather than
         // an error — the expansion is the plain hover one, byte for byte.
         (
             "bg-slate-800 hover:bg-slate-700 transition-none duration-200",
-            "(:: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , } })",
+            "(:: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } })",
+        ),
+        // `animate-spin` on its own: no variants, no transition, and still a
+        // `TwStyle` — an animation is the one thing in it that needs neither a
+        // state to react to nor a value to travel between.
+        (
+            "animate-spin",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: Some (:: bevy_tailwind :: Animate :: Spin) , } }",
+        ),
+        // The whole of the ping example, with the animation riding in the same
+        // component the variants would have used. `Node` requires `UiTransform`,
+        // so the scale keyframes have somewhere to land without the tuple growing.
+        (
+            "size-3 rounded-full bg-sky-400 animate-ping",
+            "(:: bevy :: ui :: Node { width : :: bevy :: ui :: Val :: Px (12f32) , height : :: bevy :: ui :: Val :: Px (12f32) , border_radius : :: bevy :: ui :: BorderRadius { top_left : :: bevy :: ui :: Val :: Px (9999f32) , top_right : :: bevy :: ui :: Val :: Px (9999f32) , bottom_right : :: bevy :: ui :: Val :: Px (9999f32) , bottom_left : :: bevy :: ui :: Val :: Px (9999f32) , } , .. :: bevy :: ui :: Node :: DEFAULT } , :: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SKY_400)) , { const BASE : & [:: bevy_tailwind :: Set] = & [] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: Some (:: bevy_tailwind :: Animate :: Ping) , } })",
+        ),
+        // All three at once, and independent: the variant decides the color, the
+        // transition decides how it travels there, and the animation fades
+        // whatever it arrives at.
+        (
+            "bg-slate-800 hover:bg-slate-700 animate-pulse transition-colors",
+            "(:: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: COLORS , duration : 0.15f32 , delay : 0f32 , easing : :: bevy_tailwind :: Easing :: EASE_IN_OUT , }) , animate : :: core :: option :: Option :: Some (:: bevy_tailwind :: Animate :: Pulse) , } })",
         ),
     ];
 
@@ -350,6 +373,58 @@ mod tests {
                 "`{class}`: {message}"
             );
         }
+    }
+
+    /// Neither is an animation — and for a stronger reason: it does not react
+    /// to a state at all, it runs on its own clock.
+    #[test]
+    fn a_variant_cannot_carry_an_animation() {
+        for class in ["hover:animate-spin", "focus-visible:animate-pulse"] {
+            let message = error(&format!("bg-red-500 {class}"));
+            assert!(
+                message.contains("belongs to the entity"),
+                "`{class}`: {message}"
+            );
+            assert!(message.contains("own clock"), "`{class}`: {message}");
+        }
+    }
+
+    /// `animate-none` names an empty animation, so no `TwStyle` is emitted for
+    /// it at all — down to the byte.
+    #[test]
+    fn animate_none_expands_to_no_animation() {
+        assert_eq!(
+            expansion("bg-red-500 animate-none"),
+            expansion("bg-red-500")
+        );
+        assert_eq!(expansion("animate-none"), expansion(""));
+        // And it overrides an earlier animation rather than being ignored.
+        assert_eq!(
+            expansion("animate-spin animate-none"),
+            expansion("animate-none")
+        );
+        assert_eq!(
+            expansion("animate-none animate-spin"),
+            expansion("animate-spin"),
+            "last one wins in both directions"
+        );
+    }
+
+    /// An animation needs no variant, no transition and no timing class — it
+    /// is the one thing in `TwStyle` that stands entirely on its own.
+    #[test]
+    fn an_animation_alone_emits_a_style() {
+        let bounce = expansion("animate-bounce");
+        assert!(bounce.contains("Animate :: Bounce"), "{bounce}");
+        assert!(
+            bounce.contains("const BASE : & [:: bevy_tailwind :: Set] = & [] ;"),
+            "with an empty base table, because there are no variants: {bounce}"
+        );
+        // And it commutes with everything else, like every other class.
+        assert_eq!(
+            expansion("animate-spin bg-red-500 hover:bg-blue-500"),
+            expansion("hover:bg-blue-500 bg-red-500 animate-spin")
+        );
     }
 
     /// A misspelled utility behind a variant still gets the ordinary class
