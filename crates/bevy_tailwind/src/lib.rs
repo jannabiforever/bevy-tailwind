@@ -126,9 +126,9 @@
 //!
 //! # State variants
 //!
-//! `hover:` and `active:` prefix any utility from the paint-and-edge subset —
-//! background, border colors and widths, corner radii, text color, z-index and
-//! outline:
+//! `hover:`, `active:`, `focus:`, `focus-visible:` and `focus-within:` prefix
+//! any utility from the paint-and-edge subset — background, border colors and
+//! widths, corner radii, text color, z-index and outline:
 //!
 //! ```rust,no_run
 //! use bevy::prelude::*;
@@ -156,6 +156,15 @@
 //! frame. Without the plugin the base style still spawns and the variants
 //! simply never fire.
 //!
+//! The cascade *writes* components; it never inserts them. That is invisible
+//! for almost everything — `Node` requires `BackgroundColor`, `BorderColor` and
+//! `ZIndex`, the border widths and corner radii are `Node`'s own fields, and
+//! `Text` requires `TextColor` — but nothing in Bevy requires `Outline`. So a
+//! class string whose variants name an outline and whose base does not gets an
+//! invisible `Outline` (zero width, transparent) added to the emitted tuple,
+//! which is what makes `focus-visible:outline-2` paint a ring rather than
+//! nothing at all.
+//!
 //! Utilities outside that subset are compile errors that name the reason —
 //! `hover:text-center` (`TextLayout` is not `PartialEq`), `hover:text-xl`
 //! (a changed `TextFont` re-shapes the text), `hover:grid-cols-3` (`Vec` track
@@ -163,11 +172,35 @@
 //! `hover:w-64` (v1 variants are paint-only). So are stacked variants,
 //! `group-*:` / `peer-*:`, arbitrary `[&:hover]:` selectors and breakpoints.
 //!
-//! `focus:`, `focus-visible:` and `focus-within:` already parse, cascade and
-//! hold their place in the priority order, but nothing sets their state bits
-//! yet — they do nothing until the `bevy_input_focus` mirror lands. Macro
-//! output never varies with Cargo features, so a class string written today
-//! keeps compiling either way.
+//! ## Making focus work
+//!
+//! **Nothing in Bevy 0.19 focuses a UI node on its own.** `hover:` and
+//! `active:` work the moment you add [`TailwindPlugin`]; `focus:` needs one of
+//! three tiers of wiring, and without any of them a `focus:` class compiles,
+//! spawns and then never fires:
+//!
+//! 1. [`AutoFocus`](bevy::input_focus::AutoFocus) — a component hook, so it
+//!    works with `DefaultPlugins` and nothing else. Spawn it beside your style
+//!    and the entity is focused at spawn.
+//! 2. `TabNavigationPlugin` + `TabGroup` on an ancestor + `TabIndex` on the
+//!    node. `TabIndex` is the *sole* gate on becoming focused, nothing in Bevy
+//!    inserts it for you, and `TabNavigationPlugin` is **not** part of
+//!    `DefaultPlugins`. Click-to-focus additionally needs Bevy's `bevy_picking`
+//!    feature.
+//! 3. Drive it yourself: `input_focus.set(entity, FocusCause::Navigated)`.
+//!
+//! `focus-visible:` is narrower still. It is `focus:` **and**
+//! `InputFocusVisible`, which only `TabNavigationPlugin`'s keyboard handler
+//! ever sets to `true` — so mouse clicks give you `focus:` without the ring, as
+//! CSS intends, and gamepad/directional navigation gives you neither unless
+//! your app sets the flag itself.
+//!
+//! The mirror that feeds all three bits lives behind the `focus` Cargo feature,
+//! which is on by default and pulls in `bevy/bevy_input_focus`. Turning it off
+//! removes the mirror and nothing else: the bits, the slots and the macro's
+//! output are all feature-independent, so a class string written against one
+//! build keeps compiling against the other. The README's "Making focus work"
+//! section has the whole thing, with the caveats.
 //!
 //! ## Variants own the slots they name
 //!
@@ -186,6 +219,11 @@
 //! keeps it pressed, and a press always implies a hover. `hover:text-*` does
 //! not cascade to child text entities; put it on the `Text` entity itself.
 //!
+//! On the focus side: at most one entity is ever focused, focus starts parked
+//! on the primary window rather than on nothing, and because the mirror is
+//! driven by focus *changes*, an entity spawned into an already-focused subtree
+//! does not pick up `focus-within:` until focus next moves.
+//!
 //! The README lists these in full, along with the pattern for testing variants
 //! headlessly by writing `Interaction` yourself.
 
@@ -203,5 +241,7 @@ mod write;
 pub use bevy_tailwind_macros::tailwind;
 pub use plugin::{TailwindPlugin, TailwindSystems, apply_tw_style};
 pub use slot::{PropMask, SLOT_COUNT, Set, Slot, SlotValue};
+#[cfg(feature = "focus")]
+pub use state::sync_focus;
 pub use state::{TwState, VARIANT_COUNT, VariantIdx, sync_interaction};
 pub use style::TwStyle;

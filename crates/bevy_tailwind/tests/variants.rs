@@ -159,11 +159,15 @@ fn each_variant_lands_in_its_own_table_slot() {
 /// Every slot family the MVP supports, end to end through the macro.
 #[test]
 fn the_variantable_slot_set() {
-    let style: TwStyle = tailwind!(
+    // The `Outline` comes along because a variant names one and no base class
+    // did — the cascade writes components, it never inserts them. See
+    // `an_outline_variant_brings_its_own_component`.
+    let (outline, style): (Outline, TwStyle) = tailwind!(
         "hover:bg-red-500 hover:border-t-sky-400 hover:border-b-4 \
          hover:rounded-tl-lg hover:text-white hover:z-50 \
          hover:outline-2 hover:outline-offset-2 hover:outline-sky-500"
     );
+    assert_eq!(outline.width, Val::Px(0.0));
     let hover = style.variants[VariantIdx::Hover.index()].unwrap();
     assert_eq!(
         slots(hover),
@@ -286,14 +290,11 @@ fn a_hover_style_applies_and_reverts_in_a_world() {
 fn a_padded_slot_reverts_to_the_bevy_default() {
     let mut world = World::new();
     let mut schedule = engine();
+    // No hand-written `Outline` here: the macro supplies the invisible one,
+    // because a variant names an outline slot and no base class does.
     let entity = world
         .spawn((
             Node::DEFAULT,
-            Outline {
-                width: Val::Px(0.0),
-                offset: Val::Px(0.0),
-                color: Color::Srgba(Srgba::NONE),
-            },
             tailwind!("focus-visible:outline-2 focus-visible:outline-sky-500 hover:z-50"),
         ))
         .id();

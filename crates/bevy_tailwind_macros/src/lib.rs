@@ -77,6 +77,9 @@ fn expand(classes: &str) -> Result<proc_macro2::TokenStream, String> {
     // Computed before the base is consumed, and appended last: `TwStyle` is
     // position 12 of the emitted tuple.
     let tw_style = patch::tw_style_tokens(&base, &variants);
+    // Strictly after the table above, so that padding there still goes through
+    // the runtime's `Slot::default_value()` instead of these literals.
+    patch::pad_variant_targets(&mut base, &variants);
     let mut components = base.into_components();
     components.extend(tw_style);
     Ok(style::bundle_tokens(components))
@@ -115,10 +118,20 @@ mod tests {
             "hover:bg-red-500",
             "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , } }",
         ),
-        // A `Val` slot and a non-promotable color in one variant.
+        // A `Val` slot and a non-promotable color in one variant — and the
+        // invisible `Outline` the variant drags in, because nothing in Bevy
+        // requires that component and the cascade only ever writes. Note the
+        // base *table* still pads through `Slot::default_value()`: the
+        // component pad is computed after the table, so the two never merge.
         (
             "focus-visible:outline-2 focus-visible:outline-[#22ccff]/50",
-            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: Slot :: OutlineWidth . default_value ()) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: Slot :: OutlineColor . default_value ()) ,] ; const FOCUS_VISIBLE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (2f32))) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: srgba (0.13333334f32 , 0.8f32 , 1f32 , 0.5f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (FOCUS_VISIBLE) , :: core :: option :: Option :: None] , } }",
+            "(:: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (0f32) , offset : :: bevy :: ui :: Val :: Px (0f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE) , } , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: Slot :: OutlineWidth . default_value ()) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: Slot :: OutlineColor . default_value ()) ,] ; const FOCUS_VISIBLE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (2f32))) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: srgba (0.13333334f32 , 0.8f32 , 1f32 , 0.5f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (FOCUS_VISIBLE) , :: core :: option :: Option :: None] , } })",
+        ),
+        // The same variant over a base that already names an outline: the pad
+        // stays out of the way and the base class's own values are emitted.
+        (
+            "outline-hidden focus-visible:outline-sky-500",
+            "(:: bevy :: ui :: Outline { width : :: bevy :: ui :: Val :: Px (2f32) , offset : :: bevy :: ui :: Val :: Px (2f32) , color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE) , } , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba :: NONE))) ,] ; const FOCUS_VISIBLE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SKY_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (FOCUS_VISIBLE) , :: core :: option :: Option :: None] , } })",
         ),
         // Two variants over disjoint slots: the base is padded across
         // the union of both, while each variant table stays sparse. A

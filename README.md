@@ -24,9 +24,9 @@ The `tailwind!` macro parses the class string **at compile time** and expands to
 plain Bevy component bundle — no runtime parsing and no stylesheet assets. The
 example above expands to ordinary `Node`, `BackgroundColor`, `BorderColor`,
 `TextFont`, `TextLayout`, and `TextColor` values, exactly as if you had written
-them out by hand. State variants (`hover:`, `active:`) add one component of
-`&'static` lookup tables and one change-gated system; everything else needs no
-systems at all.
+them out by hand. State variants (`hover:`, `active:`, `focus:`,
+`focus-visible:`, `focus-within:`) add one component of `&'static` lookup tables
+and two change-gated systems; everything else needs no systems at all.
 
 Misspell a class and your code doesn't compile:
 
@@ -214,7 +214,13 @@ compile time — Bevy's `Outline` has no style field, so every outline is solid.
 |---------|------------|
 | `hover:` | the pointer is over the node (`Interaction::Hovered`) |
 | `active:` | the node is being pressed (`Interaction::Pressed`) |
-| `focus:` `focus-visible:` `focus-within:` | **parses today, fires in a later release** — the state bits and table slots exist, but nothing writes them yet |
+| `focus:` | the node holds input focus (`InputFocus == entity`) |
+| `focus-visible:` | that **and** `InputFocusVisible` — keyboard focus, not a mouse click |
+| `focus-within:` | the node *or* one of its descendants holds input focus |
+
+The focus three need wiring you have to add yourself — see
+[Making focus work](#making-focus-work), and read it before concluding they are
+broken.
 
 ```rust
 use bevy::prelude::*;
@@ -249,6 +255,10 @@ registers unconditionally — no `bevy_picking`, no `bevy_ui_widgets`, no extra
 Cargo features. It does need a camera rendering to a `Window`; headless apps and
 render-to-texture UI get no pointer state.
 
+The focus three are driven by a second mirror that reads `bevy_input_focus`'s
+two resources. It is the only feature-gated code in the crate; see
+[Making focus work](#making-focus-work).
+
 #### What can vary
 
 | Utility | Slot |
@@ -271,6 +281,151 @@ allocates), and layout utilities like `hover:w-64` (v1 variants are paint-only,
 so a state change never triggers a layout pass). Stacked variants
 (`hover:focus:`), `group-*:` / `peer-*:`, arbitrary `[&:hover]:` selectors and
 breakpoints (`md:`) are rejected the same way.
+
+One wrinkle worth knowing: the cascade **writes** components, it never inserts
+them, so a variant can only move a component the entity already has. That is
+free for everything except `Outline` — `Node` requires `BackgroundColor`,
+`BorderColor` and `ZIndex`, the border widths and radii are `Node` fields, and
+`Text` requires `TextColor`, but nothing in Bevy requires `Outline`. So when
+your variants name an outline and your base classes do not, the macro adds an
+invisible one (zero width, transparent) to the emitted tuple for you. Without
+that, `focus-visible:outline-2` would compile and then paint nothing.
+
+#### Making focus work
+
+**Nothing in Bevy 0.19 focuses a UI node on its own.** `hover:` and `active:`
+work as soon as you add `TailwindPlugin`. `focus:` does not — write
+`tailwind!("focus:bg-sky-900")`, add nothing else, and you will see absolutely
+nothing happen, with no error. This is Bevy's shape, not this crate's, and there
+are three tiers of wiring:
+
+**Tier 1 — `AutoFocus`, zero config.** It is a component hook, so it fires at
+spawn regardless of plugins and needs no `TabIndex`. Good for a dialog's first
+field, and the fastest way to see `focus:` actually work:
+
+```rust
+use bevy::input_focus::AutoFocus;
+
+commands.spawn((tailwind!("bg-slate-800 focus:bg-sky-900"), AutoFocus));
+```
+
+**Tier 2 — real keyboard and click focus.** Three things, all required:
+
+```rust
+use bevy::input_focus::tab_navigation::{TabGroup, TabIndex, TabNavigationPlugin};
+
+// TabNavigationPlugin is NOT in DefaultPlugins. Every bevy UI example adds it
+// by hand, and so must you.
+App::new().add_plugins((DefaultPlugins, TailwindPlugin, TabNavigationPlugin));
+
+// TabIndex is the SOLE gate on becoming focused — for tab *and* for click.
+// Nothing in bevy_ui, bevy_ui_widgets or bevy_a11y ever inserts it, not even
+// on Button. A TabIndex with no TabGroup ancestor errors out with NoTabGroups.
+commands
+    .spawn((tailwind!("flex flex-col gap-2"), TabGroup::new(0)))
+    .with_children(|parent| {
+        parent.spawn((
+            tailwind!(
+                "px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 \
+                 focus-visible:outline-2 focus-visible:outline-offset-2 \
+                 focus-visible:outline-sky-500"
+            ),
+            TabIndex(0),
+        ));
+    });
+```
+
+Click-to-focus additionally needs Bevy's `bevy_picking` feature: the observer
+that does it is `#[cfg(feature = "bevy_picking")]`, so with picking off
+`TabNavigationPlugin` still builds and clicks still never focus.
+
+`bevy_tailwind` deliberately does **not** insert `TabIndex` for you. It is an
+accessibility declaration carrying a tab-order number, not a style; putting one
+on every node with a `focus:` class would make every styled `div` tabbable and
+quietly wreck the tab order of the whole app.
+
+**Tier 3 — drive it yourself.** `InputFocus` is a plain resource:
+
+```rust
+fn focus_the_thing(entity: Entity, mut focus: ResMut<InputFocus>) {
+    focus.set(entity, FocusCause::Navigated);
+}
+```
+
+##### `focus-visible:` is narrower than `focus:`
+
+`focus-visible:` is `focus:` **and** `InputFocusVisible`, exactly as
+`bevy_input_focus` defines it. Only two things in Bevy ever set that flag:
+
+| What the user does | `InputFocus` | `InputFocusVisible` | Needs |
+|--------------------|--------------|---------------------|-------|
+| Tab / Shift+Tab | moves | **true** | `TabNavigationPlugin` + `TabIndex` + `TabGroup` |
+| Primary click | nearest `TabIndex` ancestor | **false** | the above + `bevy_picking` |
+| Spawn with `AutoFocus` | that entity | unchanged | nothing |
+| Gamepad / directional nav | moves | **never touched** | `DirectionalNavigationPlugin` |
+| App startup | the primary window | `false` | `InputFocusPlugin` |
+
+So a click gives you `focus:` without a ring — which is the whole point of
+`:focus-visible` in CSS — and **gamepad navigation gives you `focus:` but never
+`focus-visible:`**. If you are building a console-style UI, set
+`InputFocusVisible(true)` once at startup, which is what Bevy's own
+documentation for the resource recommends.
+
+##### The `focus` Cargo feature
+
+| Feature | Default | Enables | Why you might turn it off |
+|---------|---------|---------|---------------------------|
+| `focus` | **on** | `bevy/bevy_input_focus` and the mirror system | you never use `focus*:` and want a smaller dependency graph |
+
+Only the mirror is gated. The state bits, the table slots and everything the
+macro emits are feature-independent, so `focus:` classes compile either way and
+a class string written against one build keeps working against the other:
+
+```toml
+bevy_tailwind = { version = "0.2", default-features = false }
+```
+
+If you use `bevy`'s default features you already have `bevy_input_focus`, via
+`ui` → `ui_api`. Only `default-features = false` users need to check: `bevy_ui`
+alone does **not** imply it, even though the `bevy_ui` crate depends on the
+`bevy_input_focus` crate — the `bevy` facade only re-exports `bevy::input_focus`
+behind the feature.
+
+##### Focus caveats
+
+- **At most one entity is focused, ever.** `InputFocus` is a global resource
+  holding one `Option<Entity>`, not a per-entity marker.
+- **Focus starts on the window.** `set_initial_focus` parks it on the primary
+  window at `PostStartup`, so `InputFocus::get()` is `Some(window)` rather than
+  `None`. Harmless — the window carries no style — but confusing when debugging.
+- **A despawned focused entity leaves a dangling id** until the next input event
+  clears it. The mirror handles it; a `dbg!` on `InputFocus` will not look like
+  it.
+- **`focus-within:` is computed on focus changes only.** An entity spawned into
+  (or reparented under) an already-focused subtree does not pick up its
+  `focus-within:` bit until focus next moves. That is the price of a mirror that
+  costs one ancestor walk instead of a scan over every styled entity.
+
+##### Testing focus headlessly
+
+Same shape as the `Interaction` recipe below — insert the two resources and move
+focus by hand, with `sync_focus` added to the schedule:
+
+```rust
+use bevy::input_focus::{FocusCause, InputFocus, InputFocusVisible};
+use bevy_tailwind::{apply_tw_style, sync_focus, sync_interaction};
+
+let mut world = World::new();
+world.init_resource::<InputFocus>();
+world.init_resource::<InputFocusVisible>();
+
+let mut schedule = Schedule::default();
+schedule.add_systems(((sync_interaction, sync_focus), apply_tw_style).chain());
+
+let entity = world.spawn(tailwind!("bg-slate-800 focus:bg-sky-900")).id();
+world.resource_mut::<InputFocus>().set(entity, FocusCause::Navigated);
+schedule.run(&mut world);
+```
 
 #### Variants own the slots they name
 
@@ -302,10 +457,16 @@ said.
 - **`hover:text-*` does not inherit.** Bevy has no `TextColor` propagation, so a
   hovered container does not tint its child text. Put `hover:text-white` on the
   `Text` entity itself — it is a UI node with its own `Interaction`.
-- **`active:` beats `hover:`**, which beats `focus:`… in Tailwind's own variant
-  registration order (`focus-within < hover < focus < focus-visible < active`).
-  Two variants that are live at once on *different* slots both apply, and
-  switching one off reverts only the slots it named.
+- **Priority is Tailwind's own variant registration order**, lowest first:
+  `focus-within: < hover: < focus: < focus-visible: < active:`. So `focus:`
+  outranks `hover:` on a slot they both name, and `active:` outranks everything.
+  Two variants live at once on *different* slots both apply, and switching one
+  off reverts only the slots it named — a keyboard-focused button that is also
+  hovered keeps its focus ring *and* takes the hover tint.
+- **`focus-visible:` layers on `focus:`, it does not replace it.** It is a
+  strict subset (focused *and* the flag), matching CSS, so
+  `focus:bg-sky-900 focus-visible:outline-2` under keyboard focus gives you both
+  the background and the ring.
 
 #### Testing variants
 
@@ -359,9 +520,6 @@ spawn above is all the setup there is.
 
 ## Not supported (yet)
 
-- `focus:`, `focus-visible:` and `focus-within:` compile and reserve their place
-  in the cascade, but nothing sets their state yet — they land in a later
-  release, together with the `bevy_input_focus` mirror that feeds them.
 - Variants on anything outside the paint-and-edge slot set above — see
   [State variants](#state-variants) for the list and the reason for each.
 - Stacked variants (`hover:focus:`), `group-*:` / `peer-*:`, arbitrary variants

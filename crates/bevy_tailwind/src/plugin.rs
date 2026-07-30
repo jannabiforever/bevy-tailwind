@@ -29,7 +29,7 @@ pub enum TailwindSystems {
     Apply,
 }
 
-/// Makes `hover:` and `active:` classes do something.
+/// Makes state-variant classes do something.
 ///
 /// Without it, a class string with state variants still compiles and still
 /// spawns its base style — the variants simply never fire.
@@ -55,7 +55,19 @@ pub enum TailwindSystems {
 /// `PostUpdate` rather than `PreUpdate` because it makes the contract
 /// one-directional: your `Update` systems see the styles this crate wrote last
 /// frame, and this crate writes last. Reading `Interaction` from `PostUpdate`
-/// costs nothing — the `PreUpdate` write is visible in the same frame.
+/// costs nothing — the `PreUpdate` write is visible in the same frame. It also
+/// means a focus change made by one of your own `Update` systems takes effect
+/// the same frame rather than the next one.
+///
+/// # Focus needs wiring of your own
+///
+/// `hover:` and `active:` work as soon as this plugin is added. `focus:` does
+/// not, and that is Bevy's shape rather than this crate's: nothing focuses a UI
+/// node automatically. Add
+/// [`AutoFocus`](bevy::input_focus::AutoFocus) for the zero-config case, or
+/// `TabNavigationPlugin` + `TabGroup` + `TabIndex` for real keyboard focus —
+/// `TabNavigationPlugin` is **not** in `DefaultPlugins`. The README's "Making
+/// focus work" section has the three tiers in full.
 pub struct TailwindPlugin;
 
 impl Plugin for TailwindPlugin {
@@ -75,6 +87,33 @@ impl Plugin for TailwindPlugin {
                 sync_interaction.in_set(TailwindSystems::Sync),
                 apply_tw_style.in_set(TailwindSystems::Apply),
             ),
+        );
+
+        // The focus mirror is the *only* feature-gated thing in the crate, and
+        // it is a second system in the same set rather than a change to the
+        // first: `TwState` is a bitmask, so the two mirrors share one byte
+        // without either clobbering the other.
+        #[cfg(feature = "focus")]
+        app.add_systems(
+            PostUpdate,
+            crate::state::sync_focus
+                .in_set(TailwindSystems::Sync)
+                .run_if(crate::state::focus_changed)
+                // `process_recorded_focus_changes` holds `ResMut<InputFocus>`
+                // but only mutates private bookkeeping through
+                // `bypass_change_detection`, so the conflict with our
+                // `Res<InputFocus>` is a false positive. Suppressed exactly as
+                // `bevy_ui_widgets` does it
+                // (`bevy_ui_widgets-0.19.0/src/text_input.rs:515-517`, with the
+                // rationale spelled out at `bevy_ui-0.19.0/src/lib.rs:274-282`).
+                .ambiguous_with(bevy::input_focus::InputFocusSystems::FocusChangeEvents)
+                // The two mirrors both write `TwState`, and deliberately in no
+                // fixed order: each masks off only the bits it owns before
+                // writing, so the two writes commute and the resulting byte is
+                // the same whichever runs first. Ordering them would say the
+                // opposite. `the_schedule_has_no_unresolved_ambiguities` in
+                // `tests/focus.rs` keeps both suppressions honest.
+                .ambiguous_with(sync_interaction),
         );
     }
 }

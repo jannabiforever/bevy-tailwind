@@ -11,6 +11,17 @@ use bevy::ecs::query::Changed;
 use bevy::ecs::system::Query;
 use bevy::ui::Interaction;
 
+#[cfg(feature = "focus")]
+use bevy::ecs::change_detection::DetectChanges;
+#[cfg(feature = "focus")]
+use bevy::ecs::entity::Entity;
+#[cfg(feature = "focus")]
+use bevy::ecs::hierarchy::ChildOf;
+#[cfg(feature = "focus")]
+use bevy::ecs::system::{Local, Res};
+#[cfg(feature = "focus")]
+use bevy::input_focus::{InputFocus, InputFocusVisible};
+
 /// A state variant, and its priority in the cascade.
 ///
 /// The discriminants are indices into [`TwStyle::variants`] and bit positions
@@ -133,6 +144,155 @@ pub fn sync_interaction(mut query: Query<(&Interaction, &mut TwState), Changed<I
         // are written by a different system into the same byte.
         state.set_if_neq(TwState((state.bits() & !OWNED) | bits));
     }
+}
+
+/// The three bits [`sync_focus`] owns, and the only ones it writes.
+#[cfg(feature = "focus")]
+const FOCUS_BITS: u8 =
+    VariantIdx::FocusWithin.mask() | VariantIdx::Focus.mask() | VariantIdx::FocusVisible.mask();
+
+/// Mirrors [`InputFocus`] and [`InputFocusVisible`] into the `focus:`,
+/// `focus-visible:` and `focus-within:` bits.
+///
+/// Runs in [`TailwindSystems::Sync`](crate::TailwindSystems::Sync), behind the
+/// `focus` Cargo feature (on by default). Nothing else about the crate is
+/// gated: the bits, the table slots and the macro's output all exist either
+/// way, so a `focus`-less build compiles `focus:` classes and simply never
+/// fires them.
+///
+/// # Why a mirror at all
+///
+/// Focus in Bevy 0.19 is a *global resource* holding at most one entity —
+/// there is no `Focused` marker component, unlike `bevy_picking`'s `Hovered`.
+/// Transposing it into a per-entity component is what lets the apply system
+/// filter on one `Changed<TwState>` term and touch no resources at all.
+///
+/// The cost is two `Query::get_mut` calls plus one ancestor walk per focus
+/// change, and nothing on an idle frame — not a scan over styled entities.
+///
+/// # Semantics, taken from Bevy rather than invented
+///
+/// [`IsFocused`](bevy::input_focus::IsFocused) defines all three
+/// (`bevy_input_focus-0.19.0/src/lib.rs:423/430/440`):
+///
+/// - `focus:` — `InputFocus::get() == Some(entity)`
+/// - `focus-visible:` — that **and** `InputFocusVisible.0`, so it is a strict
+///   subset of `focus:`, never a sibling. The subset is enforced here, at
+///   mirror time, so the cascade never has to know about it.
+/// - `focus-within:` — the focused entity *or* any of its ancestors.
+///
+/// # Never drive this off `FocusGained` / `FocusLost`
+///
+/// Both bubble (`#[entity_event(auto_propagate)]`) and the propagation loop
+/// **rewrites the event's target field** at every hop
+/// (`bevy_ecs-0.19.0/src/event/trigger.rs:314`), so a global observer keyed on
+/// `.entity` silently implements `focus-within:` while claiming to be `focus:`.
+/// Worse, `InputFocusSystems::FocusChangeEvents` runs in `PostUpdate` *after*
+/// UI layout — `bevy_ui` orders `UiSystems::PostLayout` before it at
+/// `bevy_ui-0.19.0/src/lib.rs:283` — so any geometry a `focus:` class touched
+/// would land a frame late. Polling the resources before
+/// `UiSystems::Prepare` avoids both.
+///
+/// # Why `Local<Option<Entity>>` and not just change detection
+///
+/// A redundant `InputFocus::set` to the already-focused entity still trips
+/// resource change detection, and widget code does exactly that
+/// (`bevy_ui_widgets-0.19.0/src/checkbox.rs:103` sets focus unconditionally on
+/// press). `is_changed()` is therefore only good enough to *gate* the system;
+/// the old-versus-new decision has to come from state we keep ourselves.
+///
+/// # Known limits
+///
+/// Because the walk is driven by focus *changes*, an entity spawned into an
+/// already-focused subtree does not pick up its `focus-within:` bit until
+/// focus next moves. Reparenting under a focused node has the same shape.
+/// Both are the price of O(1); a correct fix would scan every styled entity
+/// every frame.
+///
+/// The resources are `Option`al so that [`TailwindPlugin`] works without
+/// `InputFocusPlugin` — the same degradation
+/// [`IsFocusedHelper`](bevy::input_focus::IsFocusedHelper) does.
+///
+/// [`TailwindPlugin`]: crate::TailwindPlugin
+#[cfg(feature = "focus")]
+pub fn sync_focus(
+    focus: Option<Res<InputFocus>>,
+    visible: Option<Res<InputFocusVisible>>,
+    parents: Query<&ChildOf>,
+    mut previous: Local<Option<Entity>>,
+    mut states: Query<&mut TwState>,
+) {
+    let (Some(focus), Some(visible)) = (focus, visible) else {
+        return;
+    };
+    let current = focus.get();
+
+    // Clear the old chain before lighting the new one: the two overlap
+    // whenever focus moves between an entity and one of its own ancestors.
+    if *previous != current
+        && let Some(old) = *previous
+    {
+        write_focus_chain(old, 0, 0, &parents, &mut states);
+    }
+    *previous = current;
+
+    if let Some(entity) = current {
+        // `focus-visible:` is only ever lit together with `focus:` — that is
+        // `IsFocused::is_focus_visible`, verified at lib.rs:440.
+        let mut own = VariantIdx::Focus.mask() | VariantIdx::FocusWithin.mask();
+        if visible.0 {
+            own |= VariantIdx::FocusVisible.mask();
+        }
+        write_focus_chain(
+            entity,
+            own,
+            VariantIdx::FocusWithin.mask(),
+            &parents,
+            &mut states,
+        );
+    }
+}
+
+/// Writes `own` onto `entity` and `ancestor` onto every entity above it.
+///
+/// O(tree depth), and only entities that actually carry a [`TwState`] are
+/// touched — the focused entity is very often a plain widget with no
+/// `bevy_tailwind` styling at all, and at startup it is the primary window
+/// (`set_initial_focus`, `bevy_input_focus-0.19.0/src/lib.rs:327`). A miss is
+/// a no-op, which is also what makes a despawned focused entity harmless.
+#[cfg(feature = "focus")]
+fn write_focus_chain(
+    entity: Entity,
+    own: u8,
+    ancestor: u8,
+    parents: &Query<&ChildOf>,
+    states: &mut Query<&mut TwState>,
+) {
+    set_focus_bits(entity, own, states);
+    for above in parents.iter_ancestors(entity) {
+        set_focus_bits(above, ancestor, states);
+    }
+}
+
+/// Replaces this mirror's three bits, leaving `hover:` and `active:` alone.
+#[cfg(feature = "focus")]
+fn set_focus_bits(entity: Entity, bits: u8, states: &mut Query<&mut TwState>) {
+    if let Ok(mut state) = states.get_mut(entity) {
+        state.set_if_neq(TwState((state.bits() & !FOCUS_BITS) | bits));
+    }
+}
+
+/// Whether either focus resource moved this frame.
+///
+/// A run condition only — see [`sync_focus`] for why `is_changed()` cannot be
+/// the old-versus-new decision itself. Missing resources mean no
+/// `InputFocusPlugin`, so there is nothing to mirror.
+#[cfg(feature = "focus")]
+pub(crate) fn focus_changed(
+    focus: Option<Res<InputFocus>>,
+    visible: Option<Res<InputFocusVisible>>,
+) -> bool {
+    focus.is_some_and(|focus| focus.is_changed()) || visible.is_some_and(|vis| vis.is_changed())
 }
 
 #[cfg(test)]

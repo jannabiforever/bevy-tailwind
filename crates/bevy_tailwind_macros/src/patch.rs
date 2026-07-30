@@ -21,9 +21,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use proc_macro2::{Ident, TokenStream};
 use quote::{format_ident, quote};
 
+use crate::color::{ColorKind, ColorValue};
 use crate::krate;
 use crate::slot::{self, Slot, SlotExpr};
 use crate::style::Styles;
+use crate::value::Value;
+use crate::values::Length;
 use crate::variant::{VARIANT_COUNT, Variant};
 
 /// What one variant sets, keyed by slot so that later classes win per slot,
@@ -96,6 +99,46 @@ pub fn tw_style_tokens(
             variants: [#(#slots),*],
         }
     }))
+}
+
+/// Makes sure an entity whose variants write an outline actually has one.
+///
+/// A variant can only write a component the entity already carries — the
+/// cascade never inserts. For almost every slot that is free: `Node` requires
+/// `BackgroundColor`, `BorderColor` and `ZIndex`, the border widths and corner
+/// radii *are* `Node` fields, and `Text` requires `TextColor`. `Outline` is the
+/// one exception. Nothing in Bevy requires it, so
+/// `focus-visible:outline-2 focus-visible:outline-sky-500` — the whole point of
+/// `focus-visible:` — would silently paint nothing.
+///
+/// So when a variant names an outline slot and no base class did, the base gets
+/// an invisible `Outline`: zero width, zero offset, transparent. Those are the
+/// values `Slot::default_value()` pads the base *table* with, so the first
+/// cascade would resolve them anyway; writing them here as well means the
+/// component starts out invisible rather than flashing `Outline::default()`'s
+/// one-pixel white for a frame, and it stays invisible in an app that never
+/// adds [`TailwindPlugin`](crate::tailwind).
+///
+/// Call this **after** [`tw_style_tokens`], so the base table keeps padding
+/// through `Slot::default_value()` rather than baking these literals.
+pub fn pad_variant_targets(base: &mut Styles, variants: &[VariantSets; VARIANT_COUNT]) {
+    const OUTLINE: [Slot; 3] = [Slot::OutlineWidth, Slot::OutlineOffset, Slot::OutlineColor];
+
+    let names_outline = variants
+        .iter()
+        .any(|sets| OUTLINE.iter().any(|slot| sets.contains_key(slot)));
+    let has_outline = base.outline_width.is_some()
+        || base.outline_offset.is_some()
+        || base.outline_color.is_some();
+    if !names_outline || has_outline {
+        return;
+    }
+    base.outline_width = Some(Value::Val(Length::Px(0.0)));
+    base.outline_offset = Some(Value::Val(Length::Px(0.0)));
+    base.outline_color = Some(Value::Color(ColorValue {
+        kind: ColorKind::Transparent,
+        alpha: None,
+    }));
 }
 
 /// One `const NAME: &[Set] = &[(Slot::X, SlotValue::Y(..)), ..];` item.

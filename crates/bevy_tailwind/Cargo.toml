@@ -9,6 +9,21 @@ repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
 
+[features]
+default = ["focus"]
+# Drives the `focus:` / `focus-visible:` / `focus-within:` variants from
+# `bevy_input_focus`. Only the mirror system is gated: the state bits, the table
+# slots and the macro's output are all feature-independent, so turning this off
+# leaves `focus:` classes compiling and simply never firing.
+#
+# `bevy_ui` alone does NOT imply `bevy_input_focus` — the `bevy_ui` crate depends
+# on the `bevy_input_focus` crate non-optionally, but the `bevy` facade only
+# re-exports it as `bevy::input_focus` behind this feature
+# (`bevy/Cargo.toml`: `bevy_ui = ["bevy_internal/bevy_ui"]` vs
+# `ui_api = [.., "bevy_input_focus", ..]`). Users on `bevy`'s defaults already
+# have it via `ui` -> `ui_api`.
+focus = ["bevy/bevy_input_focus"]
+
 [dependencies]
 # The macro is an implementation detail and its expansion is versioned with
 # this crate, so the pin is exact.

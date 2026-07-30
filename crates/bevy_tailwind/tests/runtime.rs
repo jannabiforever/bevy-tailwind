@@ -536,8 +536,59 @@ fn every_component_family_has_a_write_path() {
     assert!(world.get::<BoxShadow>(entity).unwrap().0.is_empty());
 }
 
+/// Macro output never varies with Cargo features, which is what lets a class
+/// string written against one build keep compiling against another. This test
+/// carries no `cfg` of its own on purpose: it must pass identically with and
+/// without `--no-default-features`, so the `focus` feature can only decide
+/// whether a mirror *writes* the bits, never whether they exist.
+///
+/// The schedule below deliberately has no focus mirror in it — that is the
+/// `focus`-less build, simulated. The base still cascades, and a hand-written
+/// bit still resolves, because the tables and the state byte are unconditional.
+#[test]
+fn focus_variants_are_inert_without_a_mirror_but_still_compile() {
+    use bevy_tailwind::tailwind;
+
+    let mut world = World::new();
+    let mut schedule = engine();
+    let entity = world
+        .spawn((
+            Node::DEFAULT,
+            tailwind!(
+                "bg-slate-800 focus:bg-sky-900 focus-within:bg-sky-800 \
+                 focus-visible:outline-2 focus-visible:outline-sky-500"
+            ),
+        ))
+        .id();
+
+    schedule.run(&mut world);
+    assert_eq!(
+        background(&world, entity),
+        Color::Srgba(palette::SLATE_800),
+        "no mirror means no focus bits, so only the base applies"
+    );
+    assert_eq!(
+        *world.get::<TwState>(entity).unwrap(),
+        TwState::EMPTY,
+        "nothing in a mirror-less build can light a focus bit"
+    );
+
+    // The slots are real, though — anything that writes the bit gets the style.
+    world
+        .entity_mut(entity)
+        .get_mut::<TwState>()
+        .unwrap()
+        .set(VariantIdx::Focus, true);
+    schedule.run(&mut world);
+    assert_eq!(background(&world, entity), Color::Srgba(palette::SKY_900));
+}
+
 /// The plugin has to build its schedule against `bevy_ui`'s system sets and
 /// then actually run, on a `bevy` with neither picking nor rendering.
+///
+/// With the `focus` feature on — the default — this also covers the mirror
+/// being scheduled into an app that has no `InputFocusPlugin` at all: the
+/// resources are missing, so the run condition never lets it fire.
 #[test]
 fn the_plugin_builds_and_runs() {
     use bevy::app::App;
