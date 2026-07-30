@@ -2,6 +2,7 @@
 //! [`Styles`].
 
 use crate::color::parse_color;
+use crate::shadow::{set_bare_box_shadow, try_shadow};
 use crate::style::{NodeProp, Styles};
 use crate::value::{FontSize, Value};
 use crate::values::{
@@ -133,6 +134,25 @@ pub const KNOWN_EXACT: &[&str] = &[
     "aspect-auto",
     "border",
     "rounded",
+    // Only bare `shadow` is dispatched by `try_exact`; the sizes below are
+    // family-dispatched and listed purely so that typos suggest them. That
+    // works because this list's exhaustiveness test goes through
+    // `apply_class`, not `try_exact`.
+    "shadow",
+    "shadow-2xs",
+    "shadow-xs",
+    "shadow-sm",
+    "shadow-md",
+    "shadow-lg",
+    "shadow-xl",
+    "shadow-2xl",
+    "shadow-none",
+    "text-shadow-2xs",
+    "text-shadow-xs",
+    "text-shadow-sm",
+    "text-shadow-md",
+    "text-shadow-lg",
+    "text-shadow-none",
     "italic",
     "not-italic",
     "font-thin",
@@ -263,6 +283,10 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
         "border" => s.set_all(BORDER_ALL, px(1.0)),
         "rounded" => s.set_all(RADIUS_ALL, px(4.0)),
 
+        // Bare `shadow` has no `-`, so unlike the rest of the family it
+        // cannot be dispatched by prefix.
+        "shadow" => set_bare_box_shadow(s),
+
         "italic" => s.font_style = Some("Italic"),
         "not-italic" => s.font_style = Some("Normal"),
 
@@ -369,6 +393,15 @@ const LENGTH_FAMILIES: &[(&str, &[NodeProp], LengthOpts)] = &[
 ];
 
 fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
+    // The shadow families are intercepted first, and must stay first:
+    // `inset-shadow-*` and `inset-ring-*` are otherwise eaten by the
+    // `inset-` entry of `LENGTH_FAMILIES` just below, and `text-shadow-*` by
+    // the `text-` handler further down. Both collisions fail as a misleading
+    // "invalid value" rather than as a missing feature.
+    if let Some(result) = try_shadow(s, class) {
+        return result;
+    }
+
     // Length-valued families.
     for (prefix, props, opts) in LENGTH_FAMILIES {
         if let Some(value) = class.strip_prefix(prefix) {

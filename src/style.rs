@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
+use crate::color::ColorValue;
+use crate::shadow::{BoxShadowScale, TextShadowScale, box_shadow_tokens, text_shadow_tokens};
 use crate::value::Value;
 
 /// One independently overridable slot of [`bevy::ui::Node`].
@@ -118,6 +120,18 @@ pub struct Styles {
     pub text_justify: Option<&'static str>,
     /// A `Visibility` variant name: `Visible`, `Hidden`, or `Inherited`.
     pub visibility: Option<&'static str>,
+    /// The `shadow-{size}` geometry. Size, color and the size's own alpha
+    /// modifier are three independent slots, which is what makes
+    /// `shadow-lg shadow-red-500` and `shadow-red-500 shadow-lg` agree —
+    /// upstream Tailwind splits them the same way, into `--tw-shadow` and
+    /// `--tw-shadow-color`.
+    pub box_shadow: Option<&'static BoxShadowScale>,
+    pub box_shadow_color: Option<ColorValue>,
+    /// The alpha modifier on the size class: the `25` of `shadow-lg/25`.
+    pub box_shadow_alpha: Option<f32>,
+    pub text_shadow: Option<&'static TextShadowScale>,
+    pub text_shadow_color: Option<ColorValue>,
+    pub text_shadow_alpha: Option<f32>,
 }
 
 impl Styles {
@@ -172,6 +186,14 @@ impl Styles {
         if let Some(visibility) = self.visibility {
             let visibility = format_ident!("{visibility}");
             components.push(quote!(::bevy::camera::visibility::Visibility::#visibility));
+        }
+        // Positions 9 and 10. Appended after `Visibility`, never grouped with
+        // their kin further up — see the contract above.
+        if let Some(box_shadow) = box_shadow_tokens(&self) {
+            components.push(box_shadow);
+        }
+        if let Some(text_shadow) = text_shadow_tokens(&self) {
+            components.push(text_shadow);
         }
 
         match components.len() {
@@ -599,6 +621,38 @@ mod tests {
         (
             "box-border relative absolute block hidden",
             ":: bevy :: ui :: Node { display : :: bevy :: ui :: Display :: None , box_sizing : :: bevy :: ui :: BoxSizing :: BorderBox , position_type : :: bevy :: ui :: PositionType :: Absolute , .. :: bevy :: ui :: Node :: DEFAULT }",
+        ),
+        (
+            "shadow-2xs",
+            ":: bevy :: ui :: BoxShadow (:: std :: vec ! [:: bevy :: ui :: ShadowStyle { color : :: bevy :: color :: Color :: srgba (0.0 , 0.0 , 0.0 , 0.05f32) , x_offset : :: bevy :: ui :: Val :: Px (0f32) , y_offset : :: bevy :: ui :: Val :: Px (1f32) , spread_radius : :: bevy :: ui :: Val :: Px (0f32) , blur_radius : :: bevy :: ui :: Val :: Px (0f32) , }])",
+        ),
+        (
+            "shadow-sm",
+            ":: bevy :: ui :: BoxShadow (:: std :: vec ! [:: bevy :: ui :: ShadowStyle { color : :: bevy :: color :: Color :: srgba (0.0 , 0.0 , 0.0 , 0.1f32) , x_offset : :: bevy :: ui :: Val :: Px (0f32) , y_offset : :: bevy :: ui :: Val :: Px (1f32) , spread_radius : :: bevy :: ui :: Val :: Px (- 2f32) , blur_radius : :: bevy :: ui :: Val :: Px (1f32) , } , :: bevy :: ui :: ShadowStyle { color : :: bevy :: color :: Color :: srgba (0.0 , 0.0 , 0.0 , 0.1f32) , x_offset : :: bevy :: ui :: Val :: Px (0f32) , y_offset : :: bevy :: ui :: Val :: Px (1f32) , spread_radius : :: bevy :: ui :: Val :: Px (0f32) , blur_radius : :: bevy :: ui :: Val :: Px (1.5f32) , }])",
+        ),
+        (
+            "shadow-2xl",
+            ":: bevy :: ui :: BoxShadow (:: std :: vec ! [:: bevy :: ui :: ShadowStyle { color : :: bevy :: color :: Color :: srgba (0.0 , 0.0 , 0.0 , 0.25f32) , x_offset : :: bevy :: ui :: Val :: Px (0f32) , y_offset : :: bevy :: ui :: Val :: Px (25f32) , spread_radius : :: bevy :: ui :: Val :: Px (- 24f32) , blur_radius : :: bevy :: ui :: Val :: Px (25f32) , }])",
+        ),
+        (
+            "shadow-none",
+            ":: bevy :: ui :: BoxShadow (:: std :: vec :: Vec :: new ())",
+        ),
+        (
+            "shadow-xl shadow-indigo-500/30",
+            ":: bevy :: ui :: BoxShadow (:: std :: vec ! [:: bevy :: ui :: ShadowStyle { color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba { alpha : 0.3f32 , .. :: bevy :: color :: palettes :: tailwind :: INDIGO_500 }) , x_offset : :: bevy :: ui :: Val :: Px (0f32) , y_offset : :: bevy :: ui :: Val :: Px (8f32) , spread_radius : :: bevy :: ui :: Val :: Px (- 12f32) , blur_radius : :: bevy :: ui :: Val :: Px (5f32) , } , :: bevy :: ui :: ShadowStyle { color : :: bevy :: color :: Color :: Srgba (:: bevy :: color :: Srgba { alpha : 0.3f32 , .. :: bevy :: color :: palettes :: tailwind :: INDIGO_500 }) , x_offset : :: bevy :: ui :: Val :: Px (0f32) , y_offset : :: bevy :: ui :: Val :: Px (20f32) , spread_radius : :: bevy :: ui :: Val :: Px (- 10f32) , blur_radius : :: bevy :: ui :: Val :: Px (12.5f32) , }])",
+        ),
+        (
+            "shadow-lg/25",
+            ":: bevy :: ui :: BoxShadow (:: std :: vec ! [:: bevy :: ui :: ShadowStyle { color : :: bevy :: color :: Color :: srgba (0.0 , 0.0 , 0.0 , 0.25f32) , x_offset : :: bevy :: ui :: Val :: Px (0f32) , y_offset : :: bevy :: ui :: Val :: Px (4f32) , spread_radius : :: bevy :: ui :: Val :: Px (- 8f32) , blur_radius : :: bevy :: ui :: Val :: Px (3f32) , } , :: bevy :: ui :: ShadowStyle { color : :: bevy :: color :: Color :: srgba (0.0 , 0.0 , 0.0 , 0.25f32) , x_offset : :: bevy :: ui :: Val :: Px (0f32) , y_offset : :: bevy :: ui :: Val :: Px (10f32) , spread_radius : :: bevy :: ui :: Val :: Px (- 6f32) , blur_radius : :: bevy :: ui :: Val :: Px (7.5f32) , }])",
+        ),
+        (
+            "text-shadow-2xs",
+            ":: bevy :: ui :: widget :: TextShadow { offset : :: bevy :: math :: Vec2 :: new (0f32 , 1f32) , color : :: bevy :: color :: Color :: srgba (0.0 , 0.0 , 0.0 , 0.15f32) , }",
+        ),
+        (
+            "text-shadow-md text-shadow-white",
+            ":: bevy :: ui :: widget :: TextShadow { offset : :: bevy :: math :: Vec2 :: new (0f32 , 2f32) , color : :: bevy :: color :: Color :: srgba (1.0 , 1.0 , 1.0 , 0.271f32) , }",
         ),
         (
             "flex p-2 bg-slate-900 border border-slate-600 z-50 text-xl text-center text-white visible",

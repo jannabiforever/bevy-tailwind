@@ -61,6 +61,8 @@ component, or `()` for an empty string):
 | 6 | `TextLayout` | `text-left`, `text-center`, … |
 | 7 | `TextColor` | `text-{color}` |
 | 8 | `Visibility` | `visible`, `invisible` |
+| 9 | `BoxShadow` | `shadow-*` |
+| 10 | `TextShadow` | `text-shadow-*` |
 
 The order is a stable part of the API — components added in future releases are
 **appended**, never inserted — so destructuring the tuple by position keeps
@@ -133,6 +135,48 @@ Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left
 | `text-white` `text-amber-300/80` | `TextColor` |
 | `bg-slate-900` `bg-black/50` `bg-[#22ccff]` `bg-transparent` | `BackgroundColor` |
 
+### Shadows
+
+| Utility | Maps to |
+|---------|---------|
+| `shadow-2xs` `shadow-xs` `shadow-sm` `shadow-md` `shadow-lg` `shadow-xl` `shadow-2xl` | `BoxShadow` — the Tailwind v4 scale, layer for layer |
+| `shadow` | the same as `shadow-sm` (it is a deprecated v4 alias) |
+| `shadow-none` | an empty `BoxShadow` — a real value that draws nothing |
+| `shadow-red-500` `shadow-black/25` `shadow-[#22ccff]` | recolors the layers |
+| `shadow-lg/25` | overrides every layer's alpha |
+| `text-shadow-2xs` `text-shadow-xs` `text-shadow-sm` `text-shadow-md` `text-shadow-lg` | `TextShadow` |
+| `text-shadow-none` `text-shadow-{color}` `text-shadow-md/40` | as above; `none` emits no component |
+
+Size and color are **independent slots**, exactly like Tailwind's own
+`--tw-shadow` / `--tw-shadow-color`, so `shadow-lg shadow-red-500` and
+`shadow-red-500 shadow-lg` mean the same thing. Alpha resolves in the order
+color modifier (`shadow-red-500/40`) → size modifier (`shadow-lg/25`) → the
+scale's own alpha. As upstream, **a color with no size emits nothing** — a
+lone `shadow-red-500` produces no `box-shadow` declaration in CSS either.
+
+Bevy renders shadows only with the **`bevy_ui_render`** feature. It is part of
+bevy's defaults (`ui` → `ui_bevy_render` → `bevy_ui_render`), so a plain
+`bevy = "0.19"` needs nothing; on `default-features = false` the components
+still compile and simply draw nothing.
+
+Two fidelity caveats, both inherent to Bevy 0.19 rather than to this crate:
+
+- **Spread is proportional, not uniform.** Bevy widens a shadow by the spread
+  and then scales its height by the same *ratio*, where CSS adds the spread to
+  each side. The two agree exactly on square nodes and diverge as a node gets
+  wider — with Tailwind's small negative spreads the difference is a few
+  pixels, smeared under the blur.
+- **`text-shadow-sm`/`-md`/`-lg` are lossy.** `TextShadow` is one unblurred
+  layer, so Tailwind's three blurred layers are collapsed into the
+  largest-offset one with their alphas composited. `text-shadow-2xs` is exact
+  and `text-shadow-xs` is near-exact; the composited alphas of the rest are a
+  perceptual calibration, kept as named constants in `src/shadow.rs`.
+
+Rejected at compile time, with the reason: `shadow-inner` and `inset-shadow-*`
+(`ShadowStyle` has no inset flag), `drop-shadow-*` (Bevy UI has no filter
+pipeline), `ring-*` and `inset-ring-*` (CSS builds rings out of box shadows),
+`shadow-current` / `shadow-inherit`.
+
 ## Values
 
 - **Spacing scale** is Tailwind's: one unit = 4px (`p-4` = 16px), `p-px` = 1px,
@@ -155,7 +199,8 @@ Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left
 
 - State variants (`hover:`, `focus:`) and responsive breakpoints (`md:`) — these
   need runtime systems, which this crate deliberately avoids for now.
-- `shadow-*` (Bevy has `BoxShadow`; on the roadmap), gradients, transitions.
+- Gradients, transitions, and animations.
+- Arbitrary shadows (`shadow-[0_2px_4px_rgba(0,0,0,0.3)]`) — the scale only.
 - Font families (`font-sans`) — fonts are assets in Bevy.
 - `w-min`/`w-max`/`w-fit` — Bevy's `Val` has no content-based sizing.
 

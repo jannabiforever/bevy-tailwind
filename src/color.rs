@@ -57,7 +57,8 @@ pub fn parse_color(token: &str) -> Option<ColorValue> {
     Some(ColorValue { kind, alpha })
 }
 
-fn parse_alpha(modifier: &str) -> Option<f32> {
+/// Parses an opacity modifier: `50` (percent) or `[0.35]` (raw).
+pub fn parse_alpha(modifier: &str) -> Option<f32> {
     if let Some(inner) = arbitrary(modifier) {
         let a = parse_number(inner)?;
         return (0.0..=1.0).contains(&a).then_some(a);

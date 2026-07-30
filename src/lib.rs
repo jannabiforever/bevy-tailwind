@@ -36,6 +36,8 @@
 //! 6. `TextLayout` — from `text-left`/`text-center`/…
 //! 7. `TextColor` — from `text-{color}`
 //! 8. `Visibility` — from `visible`/`invisible`
+//! 9. `BoxShadow` — from `shadow-*`
+//! 10. `TextShadow` — from `text-shadow-*`
 //!
 //! Only what you name is emitted: `tailwind!("bg-red-500")` is just a
 //! `BackgroundColor`, and `tailwind!("flex")` is just a `Node`.
@@ -67,9 +69,26 @@
 //! Classes merge last-one-wins per property, per side — `p-4 pl-2` pads
 //! left by 8px and everything else by 16px, and `border-2 border-t-4`
 //! thickens only the top edge, exactly like Tailwind.
+//!
+//! # Shadows
+//!
+//! `shadow-2xs` … `shadow-2xl` (and bare `shadow`, the v4 alias for
+//! `shadow-sm`) expand to `BoxShadow`; `text-shadow-2xs` … `text-shadow-lg`
+//! expand to `TextShadow`. Size and color are independent, like Tailwind's
+//! own `--tw-shadow` / `--tw-shadow-color`, so `shadow-lg shadow-red-500/40`
+//! and `shadow-red-500/40 shadow-lg` agree — and a color with no size emits
+//! nothing at all, matching upstream. `shadow-none` is an empty (inert)
+//! `BoxShadow`; `text-shadow-none` emits nothing.
+//!
+//! Bevy only *draws* these with the `bevy_ui_render` feature, which is on by
+//! default. Two fidelity caveats are inherent to Bevy 0.19: shadow spread
+//! scales a node's height proportionally rather than adding to it, so it is
+//! exact only on square nodes, and `TextShadow` is a single unblurred layer,
+//! so `text-shadow-sm`/`-md`/`-lg` collapse three blurred layers into one.
 
 mod class;
 mod color;
+mod shadow;
 mod style;
 mod value;
 mod values;

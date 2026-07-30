@@ -1,11 +1,13 @@
 use bevy::camera::visibility::Visibility;
 use bevy::color::palettes::tailwind as palette;
 use bevy::color::{Color, Srgba};
+use bevy::math::Vec2;
 use bevy::text::{FontSize, FontStyle, FontWeight, Justify, TextColor, TextFont, TextLayout};
+use bevy::ui::widget::TextShadow;
 use bevy::ui::{
-    AlignItems, BackgroundColor, BorderColor, Display, FlexDirection, GridAutoFlow, GridPlacement,
-    JustifyContent, Node, Overflow, OverflowAxis, PositionType, RepeatedGridTrack, UiRect, Val,
-    ZIndex,
+    AlignItems, BackgroundColor, BorderColor, BoxShadow, Display, FlexDirection, GridAutoFlow,
+    GridPlacement, JustifyContent, Node, Overflow, OverflowAxis, PositionType, RepeatedGridTrack,
+    ShadowStyle, UiRect, Val, ZIndex,
 };
 use bevy_tailwind::tailwind;
 
@@ -232,10 +234,162 @@ fn visibility_component() {
     assert_eq!(visibility, Visibility::Hidden);
 }
 
+/// Tailwind's `shadow-sm` is `0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px
+/// rgb(0 0 0 / 0.1)` — two layers, one shared alpha.
+///
+/// Bevy draws the `Vec` **back-to-front** while CSS paints the first-listed
+/// shadow on top, so the list comes out reversed: the last element here is
+/// CSS's first layer. Getting that backwards is silent, because every
+/// Tailwind size uses a uniform alpha, so it is pinned explicitly.
+#[test]
+fn shadow_sm_layers_are_exact_and_reversed() {
+    let shadow: BoxShadow = tailwind!("shadow-sm");
+    let black = Color::srgba(0.0, 0.0, 0.0, 0.1);
+    assert_eq!(
+        shadow.0,
+        vec![
+            // CSS layer 2: `0 1px 2px -1px`. blur 2 -> 1, spread -1 -> -2.
+            ShadowStyle {
+                color: black,
+                x_offset: Val::Px(0.0),
+                y_offset: Val::Px(1.0),
+                spread_radius: Val::Px(-2.0),
+                blur_radius: Val::Px(1.0),
+            },
+            // CSS layer 1: `0 1px 3px 0`. blur 3 -> 1.5, spread 0 -> 0.
+            ShadowStyle {
+                color: black,
+                x_offset: Val::Px(0.0),
+                y_offset: Val::Px(1.0),
+                spread_radius: Val::Px(0.0),
+                blur_radius: Val::Px(1.5),
+            },
+        ]
+    );
+
+    // Bare `shadow` is a deprecated v4 alias for `shadow-sm`.
+    let bare: BoxShadow = tailwind!("shadow");
+    assert_eq!(bare.0, shadow.0);
+}
+
+#[test]
+fn shadow_2xl_is_one_layer() {
+    // CSS: `0 25px 50px -12px rgb(0 0 0 / 0.25)`.
+    let shadow: BoxShadow = tailwind!("shadow-2xl");
+    assert_eq!(
+        shadow.0,
+        vec![ShadowStyle {
+            color: Color::srgba(0.0, 0.0, 0.0, 0.25),
+            x_offset: Val::Px(0.0),
+            y_offset: Val::Px(25.0),
+            spread_radius: Val::Px(-24.0),
+            blur_radius: Val::Px(25.0),
+        }]
+    );
+}
+
+/// Size and color are separate slots, so either order works — and the size
+/// class's alpha applies to the color unless the color names its own.
+#[test]
+fn shadow_color_and_alpha_resolution() {
+    let shadow: BoxShadow = tailwind!("shadow-lg shadow-red-500/40");
+    let red = Color::Srgba(Srgba {
+        alpha: 0.4,
+        ..palette::RED_500
+    });
+    assert_eq!(shadow.0.len(), 2);
+    assert!(shadow.0.iter().all(|layer| layer.color == red));
+    // Geometry still comes from `lg`, reversed.
+    assert_eq!(shadow.0[0].y_offset, Val::Px(4.0));
+    assert_eq!(shadow.0[1].y_offset, Val::Px(10.0));
+
+    let flipped: BoxShadow = tailwind!("shadow-red-500/40 shadow-lg");
+    assert_eq!(flipped.0, shadow.0);
+
+    // No modifier on the color: the size class's alpha wins over the scale's.
+    let sized: BoxShadow = tailwind!("shadow-lg/25 shadow-red-500");
+    assert!(sized.0.iter().all(|layer| layer.color
+        == Color::Srgba(Srgba {
+            alpha: 0.25,
+            ..palette::RED_500
+        })));
+
+    // Neither: the scale's own alpha, on black.
+    let plain: BoxShadow = tailwind!("shadow-lg");
+    assert!(
+        plain
+            .0
+            .iter()
+            .all(|layer| layer.color == Color::srgba(0.0, 0.0, 0.0, 0.1))
+    );
+}
+
+/// `shadow-none` is an empty component, not a missing one: Bevy skips an
+/// empty `BoxShadow` before doing any work, so it is inert.
+#[test]
+fn shadow_none_is_empty_and_inert() {
+    let shadow: BoxShadow = tailwind!("shadow-none");
+    assert!(shadow.0.is_empty());
+
+    let shadow: BoxShadow = tailwind!("shadow-xl shadow-none");
+    assert!(shadow.0.is_empty());
+}
+
+/// A color with no size emits nothing at all, exactly like upstream, whose
+/// color utility writes no `box-shadow` declaration.
+#[test]
+fn a_shadow_color_alone_emits_nothing() {
+    let _: () = tailwind!("shadow-red-500");
+    let _: () = tailwind!("text-shadow-red-500");
+}
+
+#[test]
+fn text_shadow_collapses_to_one_layer() {
+    // CSS: three layers at rgb(0 0 0 / 0.1), the largest offset 2px down.
+    let shadow: TextShadow = tailwind!("text-shadow-md");
+    assert_eq!(
+        shadow,
+        TextShadow {
+            offset: Vec2::new(0.0, 2.0),
+            color: Color::srgba(0.0, 0.0, 0.0, 0.271),
+        }
+    );
+
+    // `text-shadow-2xs` is the one size that survives the collapse exactly:
+    // CSS `0px 1px 0px rgb(0 0 0 / 0.15)`.
+    let shadow: TextShadow = tailwind!("text-shadow-2xs");
+    assert_eq!(
+        shadow,
+        TextShadow {
+            offset: Vec2::new(0.0, 1.0),
+            color: Color::srgba(0.0, 0.0, 0.0, 0.15),
+        }
+    );
+
+    let shadow: TextShadow = tailwind!("text-shadow-lg text-shadow-sky-300");
+    assert_eq!(shadow.offset, Vec2::new(0.0, 4.0));
+    assert_eq!(
+        shadow.color,
+        Color::Srgba(Srgba {
+            alpha: 0.271,
+            ..palette::SKY_300
+        })
+    );
+}
+
+/// Unlike `BoxShadow`, `TextShadow` has no inert value — the text extractor
+/// has no fully-transparent early-out — so `text-shadow-none` removes the
+/// component rather than emptying it.
+#[test]
+fn text_shadow_none_emits_nothing() {
+    let _: () = tailwind!("text-shadow-none");
+    let _: () = tailwind!("text-shadow-lg text-shadow-none");
+}
+
 /// The emitted tuple's order and length are a public contract: user code
 /// destructures it by position and type, exactly as below.
 ///
-/// The eight positions here are frozen. Future components may only be
+/// The ten positions here are frozen. Future components may only be
 /// **appended** — inserting, reordering or removing one silently
 /// mis-assigns every binding in every downstream destructuring, and it
 /// compiles wherever two adjacent types happen to be interchangeable.
@@ -266,6 +420,59 @@ fn components_come_out_in_a_fixed_order() {
     assert_eq!(layout.justify, Justify::Center);
     assert_eq!(color.0, Color::Srgba(Srgba::WHITE));
     assert_eq!(visibility, Visibility::Visible);
+}
+
+/// Positions 9 and 10, appended in a later release than the eight above.
+///
+/// Both destructurings must keep working: the shorter one is what code
+/// written before `text-shadow-*` existed looks like, and it still binds
+/// `BoxShadow` at 9.
+#[test]
+fn shadow_components_are_appended_after_the_original_eight() {
+    let (_node, _background, _border, _z, _font, _layout, _color, _visibility, box_shadow): (
+        Node,
+        BackgroundColor,
+        BorderColor,
+        ZIndex,
+        TextFont,
+        TextLayout,
+        TextColor,
+        Visibility,
+        BoxShadow,
+    ) = tailwind!(
+        "flex p-2 bg-slate-900 border border-slate-600 z-50 \
+         text-xl text-center text-white visible shadow-md"
+    );
+    assert_eq!(box_shadow.0.len(), 2);
+
+    let (
+        _node,
+        _background,
+        _border,
+        _z,
+        _font,
+        _layout,
+        _color,
+        _visibility,
+        box_shadow,
+        text_shadow,
+    ): (
+        Node,
+        BackgroundColor,
+        BorderColor,
+        ZIndex,
+        TextFont,
+        TextLayout,
+        TextColor,
+        Visibility,
+        BoxShadow,
+        TextShadow,
+    ) = tailwind!(
+        "flex p-2 bg-slate-900 border border-slate-600 z-50 \
+         text-xl text-center text-white visible shadow-md text-shadow-lg"
+    );
+    assert_eq!(box_shadow.0.len(), 2);
+    assert_eq!(text_shadow.offset, Vec2::new(0.0, 4.0));
 }
 
 /// Every color class must land in the same color space.
@@ -369,9 +576,16 @@ fn bundles_can_be_spawned() {
 
     let mut world = World::new();
     let entity = world
-        .spawn(tailwind!("flex flex-col gap-2 p-4 bg-slate-900 rounded-lg"))
+        .spawn(tailwind!(
+            "flex flex-col gap-2 p-4 bg-slate-900 rounded-lg shadow-lg text-shadow-sm"
+        ))
         .id();
     let node = world.get::<Node>(entity).unwrap();
     assert_eq!(node.padding, UiRect::all(Val::Px(16.0)));
     assert!(world.get::<BackgroundColor>(entity).is_some());
+    // The shadow components are ordinary components in an ordinary bundle;
+    // nothing but `bevy_ui` is needed to spawn them. Drawing them is
+    // `bevy_ui_render`'s job, and it is not in this crate's dev-dependency.
+    assert_eq!(world.get::<BoxShadow>(entity).unwrap().0.len(), 2);
+    assert!(world.get::<TextShadow>(entity).is_some());
 }
