@@ -9,7 +9,7 @@ use bevy::ui::{
     GridPlacement, JustifyContent, Node, Outline, Overflow, OverflowAxis, PositionType,
     RepeatedGridTrack, ShadowStyle, UiRect, Val, ZIndex,
 };
-use bevy_tailwind::tailwind;
+use bevy_tailwind::{TwStyle, tailwind};
 
 #[test]
 fn empty_class_list_is_an_empty_bundle() {
@@ -596,6 +596,46 @@ fn outline_is_appended_after_the_shadows() {
     let (node, outline): (Node, Outline) = tailwind!("flex outline-2");
     assert_eq!(node.display, Display::Flex);
     assert_eq!(outline.width, Val::Px(2.0));
+}
+
+/// Position 12, appended after `Outline`, and emitted only when a class
+/// string uses a state variant. As before, the shorter destructurings above
+/// are added to rather than edited — that is what proves code written against
+/// an earlier release still compiles.
+#[test]
+fn tw_style_is_appended_after_the_outline() {
+    let (
+        _node,
+        _background,
+        _border,
+        _z,
+        _font,
+        _layout,
+        _color,
+        _visibility,
+        _box_shadow,
+        _text_shadow,
+        _outline,
+        style,
+    ): (
+        Node,
+        BackgroundColor,
+        BorderColor,
+        ZIndex,
+        TextFont,
+        TextLayout,
+        TextColor,
+        Visibility,
+        BoxShadow,
+        TextShadow,
+        Outline,
+        TwStyle,
+    ) = tailwind!(
+        "flex p-2 bg-slate-900 border border-slate-600 z-50 \
+         text-xl text-center text-white visible shadow-md text-shadow-lg \
+         outline-2 outline-sky-500 hover:bg-slate-700"
+    );
+    assert_eq!(style.base.len(), 1);
 }
 
 /// Every color class must land in the same color space.

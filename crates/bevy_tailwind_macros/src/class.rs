@@ -945,7 +945,10 @@ fn suggest(class: &str) -> Option<&'static str> {
         .map(|(_, candidate)| *candidate)
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
+/// Levenshtein distance, for "did you mean" suggestions. Shared with
+/// [`crate::variant`], which suggests misspelled variant prefixes the same
+/// way.
+pub fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -973,7 +976,7 @@ mod tests {
         for class in classes.split_whitespace() {
             apply_class(&mut styles, class).expect(classes);
         }
-        styles.into_token_stream().to_string()
+        crate::style::bundle_tokens(styles.into_components()).to_string()
     }
 
     fn error(class: &str) -> String {

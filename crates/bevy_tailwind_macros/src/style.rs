@@ -80,7 +80,7 @@ pub struct GridPlace {
 }
 
 impl GridPlace {
-    fn is_set(&self) -> bool {
+    pub fn is_set(&self) -> bool {
         self.start.is_some() || self.span.is_some() || self.end.is_some()
     }
 
@@ -152,7 +152,17 @@ impl Styles {
         }
     }
 
-    /// Emits the final bundle: `()`, a single component, or a tuple.
+    /// The value a `Node` property accumulated, if any class set it.
+    pub fn node_value(&self, prop: NodeProp) -> Option<&Value> {
+        self.node.get(&prop)
+    }
+
+    /// Every `Node` property some class set, in [`NodeProp`] order.
+    pub fn node_entries(&self) -> impl Iterator<Item = (NodeProp, &Value)> {
+        self.node.iter().map(|(prop, value)| (*prop, value))
+    }
+
+    /// The components this style implies, in emission order.
     ///
     /// # Component order is a public contract
     ///
@@ -161,8 +171,9 @@ impl Styles {
     /// so the order below is frozen and pinned by
     /// `components_come_out_in_a_fixed_order` in the `bevy_tailwind` crate's
     /// `tests/tailwind.rs`. New components may only ever be **appended** —
-    /// never inserted, never reordered, never removed.
-    pub fn into_token_stream(self) -> TokenStream {
+    /// never inserted, never reordered, never removed. `TwStyle`, which is
+    /// appended by [`crate::patch`] after this returns, is position 12.
+    pub fn into_components(self) -> Vec<TokenStream> {
         let mut components = Vec::new();
 
         if let Some(node) = self.node_tokens() {
@@ -206,11 +217,7 @@ impl Styles {
             components.push(outline);
         }
 
-        match components.len() {
-            0 => quote!(()),
-            1 => components.pop().unwrap(),
-            _ => quote!((#(#components),*)),
-        }
+        components
     }
 
     fn node_tokens(&self) -> Option<TokenStream> {
@@ -472,6 +479,18 @@ impl Styles {
     }
 }
 
+/// Wraps the emitted components into one expression.
+///
+/// A lone component is emitted bare rather than as a one-tuple, which is what
+/// makes `let node: Node = tailwind!("flex")` compile.
+pub fn bundle_tokens(mut components: Vec<TokenStream>) -> TokenStream {
+    match components.len() {
+        0 => quote!(()),
+        1 => components.pop().unwrap(),
+        _ => quote!((#(#components),*)),
+    }
+}
+
 /// A `..DEFAULT` struct-update spread, or nothing when every field is
 /// already listed (a spread would be dead code and trip lints).
 fn spread_unless_complete(complete: bool, default: TokenStream) -> TokenStream {
@@ -492,7 +511,7 @@ mod tests {
         for class in classes.split_whitespace() {
             apply_class(&mut styles, class).expect(classes);
         }
-        styles.into_token_stream().to_string()
+        bundle_tokens(styles.into_components()).to_string()
     }
 
     /// The exact expansion of a representative class per

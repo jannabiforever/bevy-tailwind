@@ -39,6 +39,7 @@
 //! 9. `BoxShadow` — from `shadow-*`
 //! 10. `TextShadow` — from `text-shadow-*`
 //! 11. `Outline` — from `outline-*`
+//! 12. [`TwStyle`] — from `hover:*`, `active:*`, `focus*:*`
 //!
 //! Only what you name is emitted: `tailwind!("bg-red-500")` is just a
 //! `BackgroundColor`, and `tailwind!("flex")` is just a `Node`.
@@ -125,15 +126,68 @@
 //!
 //! # State variants
 //!
-//! The runtime half of `hover:` / `focus:` / `active:` lives in this crate:
-//! [`TwStyle`] holds the style tables the macro bakes, [`TwState`] holds which
-//! variants are live on an entity, and [`TailwindPlugin`] cascades one into the
-//! other in `PostUpdate`. All of it is `&'static` data and one `Changed`-gated
-//! system — nothing is parsed or allocated per frame.
+//! `hover:` and `active:` prefix any utility from the paint-and-edge subset —
+//! background, border colors and widths, corner radii, text color, z-index and
+//! outline:
 //!
-//! `tailwind!` does not emit [`TwStyle`] yet: a variant prefix in a class
-//! string is still a compile error, so adding the plugin today changes nothing
-//! about what your classes do.
+//! ```rust,no_run
+//! use bevy::prelude::*;
+//! use bevy_tailwind::{TailwindPlugin, tailwind};
+//!
+//! fn main() {
+//!     App::new()
+//!         .add_plugins((DefaultPlugins, TailwindPlugin))
+//!         .add_systems(Startup, setup)
+//!         .run();
+//! }
+//!
+//! fn setup(mut commands: Commands) {
+//!     commands.spawn(tailwind!(
+//!         "px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-slate-900"
+//!     ));
+//! }
+//! ```
+//!
+//! Such a class string emits one extra component, [`TwStyle`], holding the
+//! `&'static` tables the macro baked. [`TwState`] holds which variants are live
+//! on the entity, and [`TailwindPlugin`] cascades one into the other in
+//! `PostUpdate`. Both driver components arrive through `#[require]`, so the
+//! emitted tuple grows by exactly one; nothing is parsed or allocated per
+//! frame. Without the plugin the base style still spawns and the variants
+//! simply never fire.
+//!
+//! Utilities outside that subset are compile errors that name the reason —
+//! `hover:text-center` (`TextLayout` is not `PartialEq`), `hover:text-xl`
+//! (a changed `TextFont` re-shapes the text), `hover:grid-cols-3` (`Vec` track
+//! lists are not `const`), `hover:shadow-lg` (writing a `BoxShadow` allocates),
+//! `hover:w-64` (v1 variants are paint-only). So are stacked variants,
+//! `group-*:` / `peer-*:`, arbitrary `[&:hover]:` selectors and breakpoints.
+//!
+//! `focus:`, `focus-visible:` and `focus-within:` already parse, cascade and
+//! hold their place in the priority order, but nothing sets their state bits
+//! yet — they do nothing until the `bevy_input_focus` mirror lands. Macro
+//! output never varies with Cargo features, so a class string written today
+//! keeps compiling either way.
+//!
+//! ## Variants own the slots they name
+//!
+//! While [`TwStyle`] is present, the slots your classes name belong to this
+//! crate. A write of your own into one of them lasts until the next state
+//! change and is then overwritten by the cascade — reverting *is* writing the
+//! base value back. Slots no class names are never touched.
+//!
+//! ## Divergences from CSS
+//!
+//! Touch counts as hover: Tailwind gates `hover:` behind
+//! `@media (hover: hover)`, and Bevy has no capability query. Overlapping
+//! siblings both hover, because `Node` requires `FocusPolicy::Pass` — and
+//! conversely `bevy_ui::widget::Button` requires `FocusPolicy::Block`, so
+//! `hover:` on a `Button`'s ancestor stops working. Dragging off a pressed node
+//! keeps it pressed, and a press always implies a hover. `hover:text-*` does
+//! not cascade to child text entities; put it on the `Text` entity itself.
+//!
+//! The README lists these in full, along with the pattern for testing variants
+//! headlessly by writing `Interaction` yourself.
 
 // So that this crate's own tests and examples can compile macro output that
 // names `::bevy_tailwind::*` — inside `src/`, the crate is otherwise only

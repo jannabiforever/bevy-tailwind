@@ -449,7 +449,7 @@ mod tests {
         for class in classes.split_whitespace() {
             apply_class(&mut styles, class).expect(classes);
         }
-        styles.into_token_stream().to_string()
+        crate::style::bundle_tokens(styles.into_components()).to_string()
     }
 
     fn error(class: &str) -> String {

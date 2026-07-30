@@ -19,6 +19,7 @@ bevy = { version = "0.19", default-features = false, features = [
     "bevy_ui",
     "bevy_text",
 ] }
+proc-macro-crate = "3"
 proc-macro2 = "1"
 quote = "1"
 syn = { version = "2", default-features = false, features = [

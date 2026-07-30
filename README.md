@@ -21,10 +21,12 @@ fn setup(mut commands: Commands) {
 ```
 
 The `tailwind!` macro parses the class string **at compile time** and expands to a
-plain Bevy component bundle — no runtime parsing, no stylesheet assets, no systems.
-The example above expands to ordinary `Node`, `BackgroundColor`, `BorderColor`,
+plain Bevy component bundle — no runtime parsing and no stylesheet assets. The
+example above expands to ordinary `Node`, `BackgroundColor`, `BorderColor`,
 `TextFont`, `TextLayout`, and `TextColor` values, exactly as if you had written
-them out by hand.
+them out by hand. State variants (`hover:`, `active:`) add one component of
+`&'static` lookup tables and one change-gated system; everything else needs no
+systems at all.
 
 Misspell a class and your code doesn't compile:
 
@@ -69,6 +71,7 @@ component, or `()` for an empty string):
 | 9 | `BoxShadow` | `shadow-*` |
 | 10 | `TextShadow` | `text-shadow-*` |
 | 11 | `Outline` | `outline-*` |
+| 12 | `TwStyle` | `hover:*`, `active:*`, `focus*:*` — the baked state-variant tables |
 
 The order is a stable part of the API — components added in future releases are
 **appended**, never inserted — so destructuring the tuple by position keeps
@@ -205,6 +208,137 @@ because inserting and removing the component moves the entity between
 archetype tables. `outline-{solid,dashed,dotted,double}` are rejected at
 compile time — Bevy's `Outline` has no style field, so every outline is solid.
 
+### State variants
+
+| Variant | Fires when |
+|---------|------------|
+| `hover:` | the pointer is over the node (`Interaction::Hovered`) |
+| `active:` | the node is being pressed (`Interaction::Pressed`) |
+| `focus:` `focus-visible:` `focus-within:` | **parses today, fires in a later release** — the state bits and table slots exist, but nothing writes them yet |
+
+```rust
+use bevy::prelude::*;
+use bevy_tailwind::{TailwindPlugin, tailwind};
+
+fn main() {
+    App::new()
+        .add_plugins((DefaultPlugins, TailwindPlugin))
+        .add_systems(Startup, setup)
+        .run();
+}
+
+fn setup(mut commands: Commands) {
+    commands.spawn(tailwind!(
+        "px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 active:bg-slate-900"
+    ));
+}
+```
+
+A class string that uses a variant emits one extra component, `TwStyle`, holding
+`&'static` tables of what each state sets. `TailwindPlugin` cascades those into
+the real components in `PostUpdate`. The data lives in `.rodata`, the driver
+components (`Interaction`, `TwState`) arrive through `#[require]`, and the apply
+system is gated on `Changed` — so idle entities cost nothing and entities with no
+variant class are never queried at all.
+
+**Add `TailwindPlugin`, or nothing happens.** Without it a variant class still
+compiles and still spawns its base style; the variants simply never fire.
+
+The `hover:`/`active:` driver is `bevy_ui::Interaction`, which `bevy_ui`
+registers unconditionally — no `bevy_picking`, no `bevy_ui_widgets`, no extra
+Cargo features. It does need a camera rendering to a `Window`; headless apps and
+render-to-texture UI get no pointer state.
+
+#### What can vary
+
+| Utility | Slot |
+|---------|------|
+| `hover:bg-*` | `BackgroundColor` |
+| `hover:border-{color}`, `hover:border-t-{color}`, … | `BorderColor`, per side |
+| `hover:border-2`, `hover:border-t-4`, … | `Node::border`, per side |
+| `hover:rounded-lg`, `hover:rounded-tl-[3px]`, … | `Node::border_radius`, per corner |
+| `hover:text-{color}` | `TextColor` |
+| `hover:z-50` | `ZIndex` |
+| `hover:outline-2` `hover:outline-offset-2` `hover:outline-sky-500` | `Outline` |
+
+Everything else is a compile error that names the reason rather than just
+refusing: `hover:text-center` (`TextLayout` has no `PartialEq`, so a write
+cannot be checked against what is already there), `hover:text-xl` /
+`hover:font-bold` (a changed `TextFont` makes Bevy re-shape and re-atlas the
+text), `hover:grid-cols-3` (grid track lists are `Vec`s and cannot be baked into
+a `'static` table), `hover:shadow-lg` (`BoxShadow` owns a `Vec`, so writing it
+allocates), and layout utilities like `hover:w-64` (v1 variants are paint-only,
+so a state change never triggers a layout pass). Stacked variants
+(`hover:focus:`), `group-*:` / `peer-*:`, arbitrary `[&:hover]:` selectors and
+breakpoints (`md:`) are rejected the same way.
+
+#### Variants own the slots they name
+
+This is the one contract worth internalising. While `TwStyle` is present, the
+slots your classes name belong to `bevy_tailwind`: a write of your own into one
+of them survives until the next state change and is then overwritten by the
+cascade. Slots no class names are never touched, so drive game-logic colors from
+an entity — or a component — that carries no variant for them.
+
+That is inherent to any revert scheme, not an implementation shortcut: reverting
+means writing the base value back, and the base value is what the class string
+said.
+
+#### Divergences from CSS, all deliberate
+
+- **Touch counts as hover.** Tailwind v4 wraps `hover:` in
+  `@media (hover: hover)` precisely so it never fires on touch devices. Bevy
+  feeds touch positions through the same cursor path, so a tap reads as hover
+  *and* press.
+- **Overlapping siblings both hover.** `Node` requires `FocusPolicy::Pass`, and
+  Bevy's hit walk only stops at `FocusPolicy::Block` — so every node under the
+  cursor hovers. For *nesting* that matches CSS; for two absolutely positioned
+  overlapping siblings it does not. Note the flip side: `bevy_ui::widget::Button`
+  requires `FocusPolicy::Block`, so `hover:` on a `Button`'s **ancestor**
+  silently stops working.
+- **Drag-off stays pressed.** Bevy has no "pressed but not hovered" state, so
+  `Interaction::Pressed` lights both `hover:` and `active:`, and dragging off a
+  pressed node keeps both. Right-click never presses.
+- **`hover:text-*` does not inherit.** Bevy has no `TextColor` propagation, so a
+  hovered container does not tint its child text. Put `hover:text-white` on the
+  `Text` entity itself — it is a UI node with its own `Interaction`.
+- **`active:` beats `hover:`**, which beats `focus:`… in Tailwind's own variant
+  registration order (`focus-within < hover < focus < focus-visible < active`).
+  Two variants that are live at once on *different* slots both apply, and
+  switching one off reverts only the slots it named.
+
+#### Testing variants
+
+`Interaction` is written by `bevy_ui` from real pointer input, which a headless
+test does not have. Drive it by hand instead — that is exactly how this crate's
+own tests work:
+
+```rust
+use bevy::color::palettes::tailwind as palette;
+use bevy::ecs::schedule::{IntoScheduleConfigs, Schedule};
+use bevy::prelude::*;
+use bevy_tailwind::{apply_tw_style, sync_interaction, tailwind};
+
+#[test]
+fn the_button_lights_up() {
+    let mut world = World::new();
+    let mut schedule = Schedule::default();
+    schedule.add_systems((sync_interaction, apply_tw_style).chain());
+
+    let entity = world.spawn(tailwind!("bg-slate-800 hover:bg-slate-700")).id();
+    *world.entity_mut(entity).get_mut::<Interaction>().unwrap() = Interaction::Hovered;
+    schedule.run(&mut world);
+
+    assert_eq!(
+        world.get::<BackgroundColor>(entity).unwrap().0,
+        Color::Srgba(palette::SLATE_700),
+    );
+}
+```
+
+`TwStyle` supplies `Interaction` and `TwState` through `#[require]`, so the
+spawn above is all the setup there is.
+
 ## Values
 
 - **Spacing scale** is Tailwind's: one unit = 4px (`p-4` = 16px), `p-px` = 1px,
@@ -225,8 +359,13 @@ compile time — Bevy's `Outline` has no style field, so every outline is solid.
 
 ## Not supported (yet)
 
-- State variants (`hover:`, `focus:`) and responsive breakpoints (`md:`) — these
-  need runtime systems, which this crate deliberately avoids for now.
+- `focus:`, `focus-visible:` and `focus-within:` compile and reserve their place
+  in the cascade, but nothing sets their state yet — they land in a later
+  release, together with the `bevy_input_focus` mirror that feeds them.
+- Variants on anything outside the paint-and-edge slot set above — see
+  [State variants](#state-variants) for the list and the reason for each.
+- Stacked variants (`hover:focus:`), `group-*:` / `peer-*:`, arbitrary variants
+  (`[&:hover]:`) and responsive breakpoints (`md:`).
 - Gradients, transitions, and animations.
 - Arbitrary shadows (`shadow-[0_2px_4px_rgba(0,0,0,0.3)]`) — the scale only.
 - Font families (`font-sans`) — fonts are assets in Bevy.

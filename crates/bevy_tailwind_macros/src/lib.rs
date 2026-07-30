@@ -10,13 +10,19 @@
 
 mod class;
 mod color;
+mod krate;
+mod patch;
 mod shadow;
+mod slot;
 mod style;
 mod value;
 mod values;
+mod variant;
 
 use proc_macro::TokenStream;
 use syn::{LitStr, parse_macro_input};
+
+use variant::VARIANT_COUNT;
 
 /// Builds a Bevy UI component bundle from a Tailwind class string.
 ///
@@ -28,6 +34,10 @@ use syn::{LitStr, parse_macro_input};
 /// fixed, append-only order; a class the crate does not know is a compile
 /// error, with a suggestion when one is close enough.
 ///
+/// State variants (`hover:`, `active:`, `focus:`, `focus-visible:`,
+/// `focus-within:`) add one more component, `bevy_tailwind::TwStyle`, holding
+/// the baked style tables that crate's plugin cascades at runtime.
+///
 /// See the [`bevy_tailwind`](https://docs.rs/bevy_tailwind) crate
 /// documentation for the supported classes, the emitted order, and the value
 /// syntax. The example above is not run here because this crate cannot depend
@@ -36,13 +46,215 @@ use syn::{LitStr, parse_macro_input};
 pub fn tailwind(input: TokenStream) -> TokenStream {
     let literal = parse_macro_input!(input as LitStr);
 
-    let mut styles = style::Styles::default();
-    for class in literal.value().split_whitespace() {
-        if let Err(message) = class::apply_class(&mut styles, class) {
-            return syn::Error::new(literal.span(), message)
-                .to_compile_error()
-                .into();
+    match expand(&literal.value()) {
+        Ok(tokens) => tokens.into(),
+        Err(message) => syn::Error::new(literal.span(), message)
+            .to_compile_error()
+            .into(),
+    }
+}
+
+/// Turns a whole class string into the bundle expression it stands for.
+///
+/// Base classes accumulate into one [`style::Styles`]; each variant class is
+/// applied to a *fresh* accumulator, so that what it sets can be read back as
+/// a list of slots and checked for variant-ability on its own.
+fn expand(classes: &str) -> Result<proc_macro2::TokenStream, String> {
+    let mut base = style::Styles::default();
+    let mut variants: [patch::VariantSets; VARIANT_COUNT] = Default::default();
+
+    for class in classes.split_whitespace() {
+        let (variant, utility) = variant::split(class)?;
+        let Some(variant) = variant else {
+            class::apply_class(&mut base, utility)?;
+            continue;
+        };
+        let mut scratch = style::Styles::default();
+        class::apply_class(&mut scratch, utility)?;
+        variants[variant.index()].extend(slot::variant_sets(&scratch, class, utility)?);
+    }
+
+    // Computed before the base is consumed, and appended last: `TwStyle` is
+    // position 12 of the emitted tuple.
+    let tw_style = patch::tw_style_tokens(&base, &variants);
+    let mut components = base.into_components();
+    components.extend(tw_style);
+    Ok(style::bundle_tokens(components))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expansion(classes: &str) -> String {
+        expand(classes).expect(classes).to_string()
+    }
+
+    fn error(classes: &str) -> String {
+        expand(classes).unwrap_err()
+    }
+
+    /// The exact expansion of the variant emission paths.
+    ///
+    /// Read these as the specification they are: the base table is padded to
+    /// the union of the variants' slots and nothing else, each variant table
+    /// lists only its own slots, and the whole thing is `const` items inside
+    /// a block so that the `&[..]` references are `'static` without relying
+    /// on const promotion.
+    const GOLDEN: &[(&str, &str)] = &[
+        // The canonical case. `rounded-lg` is absent from every table: no
+        // variant names the radius, so it stays an ordinary `Node` field.
+        (
+            "bg-slate-800 rounded-lg hover:bg-slate-700 active:bg-slate-900",
+            "(:: bevy :: ui :: Node { border_radius : :: bevy :: ui :: BorderRadius { top_left : :: bevy :: ui :: Val :: Px (8f32) , top_right : :: bevy :: ui :: Val :: Px (8f32) , bottom_right : :: bevy :: ui :: Val :: Px (8f32) , bottom_left : :: bevy :: ui :: Val :: Px (8f32) , } , .. :: bevy :: ui :: Node :: DEFAULT } , :: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; const ACTIVE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_900))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (ACTIVE)] , } })",
+        ),
+        // No base class for the slot the variant names: the base table is
+        // padded from the runtime's own default, which is what reverting
+        // writes back.
+        (
+            "hover:bg-red-500",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , } }",
+        ),
+        // A `Val` slot and a non-promotable color in one variant.
+        (
+            "focus-visible:outline-2 focus-visible:outline-[#22ccff]/50",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: Slot :: OutlineWidth . default_value ()) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: Slot :: OutlineColor . default_value ()) ,] ; const FOCUS_VISIBLE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: OutlineWidth , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (2f32))) , (:: bevy_tailwind :: Slot :: OutlineColor , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: srgba (0.13333334f32 , 0.8f32 , 1f32 , 0.5f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (FOCUS_VISIBLE) , :: core :: option :: Option :: None] , } }",
+        ),
+        // Two variants over disjoint slots: the base is padded across
+        // the union of both, while each variant table stays sparse. A
+        // variant padded out to the union would clobber the other's
+        // slots the moment they were live together.
+        (
+            "hover:bg-slate-700 active:rounded-2xl",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: Slot :: RadiusTopLeft . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: Slot :: RadiusTopRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: Slot :: RadiusBottomRight . default_value ()) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: Slot :: RadiusBottomLeft . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; const ACTIVE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: RadiusTopLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusTopRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomRight , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) , (:: bevy_tailwind :: Slot :: RadiusBottomLeft , :: bevy_tailwind :: SlotValue :: Val (:: bevy :: ui :: Val :: Px (16f32))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: Some (ACTIVE)] , } }",
+        ),
+        // `ZIndex` is the one slot whose runtime arm is not the obvious one.
+        (
+            "hover:z-50",
+            "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: ZIndex , :: bevy_tailwind :: Slot :: ZIndex . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: ZIndex , :: bevy_tailwind :: SlotValue :: F32 (50f32)) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , } }",
+        ),
+    ];
+
+    #[test]
+    fn variant_expansions_are_pinned() {
+        for (classes, expected) in GOLDEN {
+            assert_eq!(
+                &expansion(classes),
+                expected,
+                "expansion changed for `{classes}`"
+            );
         }
     }
-    styles.into_token_stream().into()
+
+    /// Rule zero of this feature: adding variants to the language must not
+    /// move a single byte of what a variant-free class string expands to.
+    #[test]
+    fn a_class_string_without_variants_emits_no_tw_style() {
+        for classes in [
+            "",
+            "flex",
+            "bg-red-500",
+            "flex p-2 bg-slate-900 border border-slate-600 z-50 text-white shadow-md outline-2",
+        ] {
+            let expansion = expansion(classes);
+            assert!(
+                !expansion.contains("TwStyle"),
+                "`{classes}` emitted a TwStyle: {expansion}"
+            );
+        }
+        // And the whole-expansion pin lives in `style.rs`'s GOLDEN, which
+        // goes through the same `Styles` path this one does.
+        assert_eq!(expansion("flex"), {
+            let mut styles = style::Styles::default();
+            class::apply_class(&mut styles, "flex").unwrap();
+            style::bundle_tokens(styles.into_components()).to_string()
+        });
+    }
+
+    /// The base table is total over the *union* of the variants' slots, and
+    /// no larger: a base class nobody varies stays an ordinary component.
+    #[test]
+    fn the_base_table_is_the_union_and_nothing_more() {
+        let expansion = expansion("bg-slate-800 rounded-lg p-4 hover:bg-slate-700");
+        let base = expansion
+            .split("const BASE")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .expect("no base table");
+        assert!(base.contains("Slot :: Background"), "{base}");
+        assert!(!base.contains("Radius"), "radius is not varied: {base}");
+        // ...but it is still emitted as a plain `Node` field.
+        assert!(expansion.contains("border_radius"));
+    }
+
+    /// Every variant table lists only what that variant declared. Padding one
+    /// out to the union would make it clobber slots it has no opinion about
+    /// as soon as two variants were live at once.
+    #[test]
+    fn variant_tables_stay_sparse() {
+        let expansion = expansion("hover:bg-slate-700 active:rounded-2xl");
+        let hover = expansion
+            .split("const HOVER")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .expect("no hover table");
+        assert!(hover.contains("Background"), "{hover}");
+        assert!(!hover.contains("Radius"), "hover names no radius: {hover}");
+        // The base, by contrast, covers both.
+        let base = expansion
+            .split("const BASE")
+            .nth(1)
+            .and_then(|rest| rest.split(';').next())
+            .expect("no base table");
+        assert!(base.contains("Background"), "{base}");
+        assert!(base.contains("RadiusTopLeft"), "{base}");
+    }
+
+    /// Classes merge per slot within a variant exactly as they do in the
+    /// base, and the two accumulators never leak into each other.
+    #[test]
+    fn variants_merge_per_slot_and_stay_separate() {
+        assert_eq!(
+            expansion("hover:bg-red-500 hover:bg-blue-500"),
+            expansion("hover:bg-blue-500")
+        );
+        // A base class and a variant class for the same slot both survive.
+        let both = expansion("bg-red-500 hover:bg-blue-500");
+        assert!(both.contains("RED_500"));
+        assert!(both.contains("BLUE_500"));
+        // Order does not matter.
+        assert_eq!(
+            expansion("hover:bg-blue-500 bg-red-500"),
+            expansion("bg-red-500 hover:bg-blue-500")
+        );
+    }
+
+    #[test]
+    fn all_five_variants_reach_their_own_table_slot() {
+        for (classes, expected) in [
+            ("focus-within:bg-red-500", 0),
+            ("hover:bg-red-500", 1),
+            ("focus:bg-red-500", 2),
+            ("focus-visible:bg-red-500", 3),
+            ("active:bg-red-500", 4),
+        ] {
+            let expansion = expansion(classes);
+            let position = expansion
+                .split("variants : [")
+                .nth(1)
+                .expect("no variants array")
+                .split(',')
+                .position(|entry| entry.contains("Some"))
+                .expect("no Some entry");
+            assert_eq!(position, expected, "`{classes}` landed in the wrong slot");
+        }
+    }
+
+    /// A misspelled utility behind a variant still gets the ordinary class
+    /// suggestion — the prefix is stripped before dispatch, not around it.
+    #[test]
+    fn errors_from_inside_a_variant_still_suggest() {
+        assert!(error("hover:flex-box").contains("did you mean `flex-row`?"));
+        assert!(error("hover:p-oops").contains("`oops`"));
+    }
 }
