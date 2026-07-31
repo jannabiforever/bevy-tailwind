@@ -983,7 +983,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_tailwind"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "bevy",
  "bevy_tailwind_macros",
@@ -991,7 +991,7 @@ dependencies = [
 
 [[package]]
 name = "bevy_tailwind_macros"
-version = "0.2.0"
+version = "0.1.0"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",

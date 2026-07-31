@@ -27,5 +27,5 @@ focus = ["bevy/bevy_input_focus"]
 [dependencies]
 # The macro is an implementation detail and its expansion is versioned with
 # this crate, so the pin is exact.
-bevy_tailwind_macros = { path = "../bevy_tailwind_macros", version = "=0.2.0" }
+bevy_tailwind_macros = { path = "../bevy_tailwind_macros", version = "=0.1.0" }
 bevy.workspace = true
