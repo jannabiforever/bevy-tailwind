@@ -741,7 +741,6 @@ Two notes that the table cannot hold:
 
 | bevy_tailwind | bevy |
 |---------------|------|
-| 0.2 | 0.19 |
 | 0.1 | 0.19 |
 
 ## License
