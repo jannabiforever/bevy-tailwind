@@ -32,3 +32,9 @@ jobs:
         run: cargo clippy --no-default-features -p bevy_tailwind --all-targets -- -D warnings
       - name: Test (no default features)
         run: cargo test --no-default-features -p bevy_tailwind
+      # `bsn` is off by default and pulls in `bevy_scene`, so none of the steps
+      # above compile the `tw` bridge or its tests at all.
+      - name: Clippy (bsn)
+        run: cargo clippy --features bsn -p bevy_tailwind --all-targets -- -D warnings
+      - name: Test (bsn)
+        run: cargo test --features bsn -p bevy_tailwind
