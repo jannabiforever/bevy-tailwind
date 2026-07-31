@@ -1,11 +1,12 @@
 //! The class dispatcher: maps a single Tailwind utility class onto
 //! [`Styles`].
 
-use proc_macro2::TokenStream;
-use quote::{format_ident, quote};
-
-use crate::color::parse_color;
+use crate::animate::try_animate;
+use crate::color::{ColorKind, ColorValue, parse_color};
+use crate::shadow::{set_bare_box_shadow, try_shadow};
 use crate::style::{NodeProp, Styles};
+use crate::transition::try_transition;
+use crate::value::{FontSize, Value};
 use crate::values::{
     Length, LengthOpts, ScreenAxis, arbitrary, parse_css_length, parse_length, parse_number,
 };
@@ -34,18 +35,21 @@ pub fn apply_class(styles: &mut Styles, class: &str) -> Result<(), String> {
     try_family(styles, class)
 }
 
-fn ui(ty: &str, variant: &str) -> TokenStream {
-    let ty = format_ident!("{ty}");
-    let variant = format_ident!("{variant}");
-    quote!(::bevy::ui::#ty::#variant)
+/// A fieldless variant of a `bevy::ui` enum, e.g. `Display::Flex`.
+fn ui(ty: &'static str, variant: &'static str) -> Value {
+    Value::Variant(ty, variant)
 }
 
-fn px(value: f32) -> TokenStream {
-    Length::Px(value).to_val_tokens()
+fn px(value: f32) -> Value {
+    Value::Val(Length::Px(value))
 }
 
-fn f32_tokens(value: f32) -> TokenStream {
-    quote!(#value)
+/// The fully transparent color, for the classes that hide rather than paint.
+fn transparent() -> Value {
+    Value::Color(ColorValue {
+        kind: ColorKind::Transparent,
+        alpha: None,
+    })
 }
 
 /// Every fixed-name class. Kept in sync with [`try_exact`] (checked by a
@@ -140,6 +144,51 @@ pub const KNOWN_EXACT: &[&str] = &[
     "aspect-auto",
     "border",
     "rounded",
+    // As with the shadow sizes below, only bare `outline` is dispatched by
+    // `try_exact`; the other two are family-dispatched and listed here so
+    // that typos suggest them.
+    "outline",
+    "outline-none",
+    "outline-hidden",
+    // Only bare `shadow` is dispatched by `try_exact`; the sizes below are
+    // family-dispatched and listed purely so that typos suggest them. That
+    // works because this list's exhaustiveness test goes through
+    // `apply_class`, not `try_exact`.
+    "shadow",
+    "shadow-2xs",
+    "shadow-xs",
+    "shadow-sm",
+    "shadow-md",
+    "shadow-lg",
+    "shadow-xl",
+    "shadow-2xl",
+    "shadow-none",
+    "text-shadow-2xs",
+    "text-shadow-xs",
+    "text-shadow-sm",
+    "text-shadow-md",
+    "text-shadow-lg",
+    "text-shadow-none",
+    // Family-dispatched as well, and listed for the same reason. Note the
+    // absence of `transition-transform`: it is rejected with a reason, and
+    // suggesting it would be suggesting a compile error.
+    "transition",
+    "transition-all",
+    "transition-colors",
+    "transition-opacity",
+    "transition-shadow",
+    "transition-none",
+    "duration-initial",
+    "ease-linear",
+    "ease-in",
+    "ease-out",
+    "ease-in-out",
+    "ease-initial",
+    "animate-spin",
+    "animate-ping",
+    "animate-pulse",
+    "animate-bounce",
+    "animate-none",
     "italic",
     "not-italic",
     "font-thin",
@@ -189,10 +238,10 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
         "flex-initial" => flex_shorthand(s, 0.0, 1.0, Length::Auto),
         "flex-none" => flex_shorthand(s, 0.0, 0.0, Length::Auto),
 
-        "grow" => s.set(FlexGrow, f32_tokens(1.0)),
-        "grow-0" => s.set(FlexGrow, f32_tokens(0.0)),
-        "shrink" => s.set(FlexShrink, f32_tokens(1.0)),
-        "shrink-0" => s.set(FlexShrink, f32_tokens(0.0)),
+        "grow" => s.set(FlexGrow, Value::F32(1.0)),
+        "grow-0" => s.set(FlexGrow, Value::F32(0.0)),
+        "shrink" => s.set(FlexShrink, Value::F32(1.0)),
+        "shrink-0" => s.set(FlexShrink, Value::F32(0.0)),
 
         "justify-normal" => s.set(JustifyContent, ui("JustifyContent", "Default")),
         "justify-start" => s.set(JustifyContent, ui("JustifyContent", "FlexStart")),
@@ -265,10 +314,16 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
 
         "aspect-square" => s.set(AspectRatio, aspect_ratio(1.0)),
         "aspect-video" => s.set(AspectRatio, aspect_ratio(16.0 / 9.0)),
-        "aspect-auto" => s.set(AspectRatio, quote!(::core::option::Option::None)),
+        "aspect-auto" => s.set(AspectRatio, Value::AspectRatio(None)),
 
         "border" => s.set_all(BORDER_ALL, px(1.0)),
         "rounded" => s.set_all(RADIUS_ALL, px(4.0)),
+        // Tailwind's bare `outline` is `outline-width: 1px`.
+        "outline" => s.outline_width = Some(px(1.0)),
+
+        // Bare `shadow` has no `-`, so unlike the rest of the family it
+        // cannot be dispatched by prefix.
+        "shadow" => set_bare_box_shadow(s),
 
         "italic" => s.font_style = Some("Italic"),
         "not-italic" => s.font_style = Some("Normal"),
@@ -296,28 +351,28 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
 }
 
 fn flex_shorthand(s: &mut Styles, grow: f32, shrink: f32, basis: Length) {
-    s.set(FlexGrow, f32_tokens(grow));
-    s.set(FlexShrink, f32_tokens(shrink));
-    s.set(FlexBasis, basis.to_val_tokens());
+    s.set(FlexGrow, Value::F32(grow));
+    s.set(FlexShrink, Value::F32(shrink));
+    s.set(FlexBasis, Value::Val(basis));
 }
 
-fn place_content(s: &mut Styles, variant: &str) {
+fn place_content(s: &mut Styles, variant: &'static str) {
     s.set(AlignContent, ui("AlignContent", variant));
     s.set(JustifyContent, ui("JustifyContent", variant));
 }
 
-fn place_items(s: &mut Styles, variant: &str) {
+fn place_items(s: &mut Styles, variant: &'static str) {
     s.set(AlignItems, ui("AlignItems", variant));
     s.set(JustifyItems, ui("JustifyItems", variant));
 }
 
-fn place_self(s: &mut Styles, variant: &str) {
+fn place_self(s: &mut Styles, variant: &'static str) {
     s.set(AlignSelf, ui("AlignSelf", variant));
     s.set(JustifySelf, ui("JustifySelf", variant));
 }
 
-fn aspect_ratio(ratio: f32) -> TokenStream {
-    quote!(::core::option::Option::Some(#ratio))
+fn aspect_ratio(ratio: f32) -> Value {
+    Value::AspectRatio(Some(ratio))
 }
 
 /// Length-valued utility families: `(prefix, target slots, accepted values)`.
@@ -376,12 +431,31 @@ const LENGTH_FAMILIES: &[(&str, &[NodeProp], LengthOpts)] = &[
 ];
 
 fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
+    // The shadow families are intercepted first, and must stay first:
+    // `inset-shadow-*` and `inset-ring-*` are otherwise eaten by the
+    // `inset-` entry of `LENGTH_FAMILIES` just below, and `text-shadow-*` by
+    // the `text-` handler further down. Both collisions fail as a misleading
+    // "invalid value" rather than as a missing feature.
+    if let Some(result) = try_shadow(s, class) {
+        return result;
+    }
+
+    // The motion families collide with nothing, but they are grouped with the
+    // interceptor above because they too are whole families dispatched from one
+    // module rather than one prefix at a time.
+    if let Some(result) = try_transition(s, class) {
+        return result;
+    }
+    if let Some(result) = try_animate(s, class) {
+        return result;
+    }
+
     // Length-valued families.
     for (prefix, props, opts) in LENGTH_FAMILIES {
         if let Some(value) = class.strip_prefix(prefix) {
             return match parse_length(value, *opts) {
                 Some(len) => {
-                    s.set_all(props, len.to_val_tokens());
+                    s.set_all(props, Value::Val(len));
                     Ok(())
                 }
                 None => Err(invalid_value(class, value)),
@@ -392,7 +466,7 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
     if let Some(value) = class.strip_prefix("bg-") {
         return match parse_color(value) {
             Some(color) => {
-                s.background = Some(color.to_color_tokens());
+                s.background = Some(Value::Color(color));
                 Ok(())
             }
             None => Err(invalid_value(class, value)),
@@ -422,10 +496,14 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
         return border_value(s, class, rest);
     }
 
+    if let Some(rest) = class.strip_prefix("outline-") {
+        return outline_value(s, class, rest);
+    }
+
     if let Some(value) = class.strip_prefix("grow-") {
         return match parse_float(value) {
             Some(v) => {
-                s.set(FlexGrow, f32_tokens(v));
+                s.set(FlexGrow, Value::F32(v));
                 Ok(())
             }
             None => Err(invalid_value(class, value)),
@@ -434,7 +512,7 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
     if let Some(value) = class.strip_prefix("shrink-") {
         return match parse_float(value) {
             Some(v) => {
-                s.set(FlexShrink, f32_tokens(v));
+                s.set(FlexShrink, Value::F32(v));
                 Ok(())
             }
             None => Err(invalid_value(class, value)),
@@ -502,7 +580,7 @@ fn text_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
         ("9xl", 128.0),
     ];
     if let Some((_, size)) = SIZES.iter().find(|(name, _)| *name == value) {
-        s.font_size = Some(quote!(::bevy::text::FontSize::Px(#size)));
+        s.font_size = Some(Value::FontSize(FontSize::Px(*size)));
         return Ok(());
     }
     // Arbitrary font sizes: `text-[18px]`, `text-[1.5rem]`, `text-[4vw]`.
@@ -512,23 +590,23 @@ fn text_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
         if let Some(rem) = inner.strip_suffix("rem")
             && let Some(v) = parse_number(rem)
         {
-            s.font_size = Some(quote!(::bevy::text::FontSize::Rem(#v)));
+            s.font_size = Some(Value::FontSize(FontSize::Rem(v)));
             return Ok(());
         }
         let size = match parse_css_length(inner) {
-            Some(Length::Px(v)) => quote!(::bevy::text::FontSize::Px(#v)),
-            Some(Length::Vw(v)) => quote!(::bevy::text::FontSize::Vw(#v)),
-            Some(Length::Vh(v)) => quote!(::bevy::text::FontSize::Vh(#v)),
-            Some(Length::VMin(v)) => quote!(::bevy::text::FontSize::VMin(#v)),
-            Some(Length::VMax(v)) => quote!(::bevy::text::FontSize::VMax(#v)),
+            Some(Length::Px(v)) => FontSize::Px(v),
+            Some(Length::Vw(v)) => FontSize::Vw(v),
+            Some(Length::Vh(v)) => FontSize::Vh(v),
+            Some(Length::VMin(v)) => FontSize::VMin(v),
+            Some(Length::VMax(v)) => FontSize::VMax(v),
             _ => return Err(invalid_value(class, value)),
         };
-        s.font_size = Some(size);
+        s.font_size = Some(Value::FontSize(size));
         return Ok(());
     }
     match parse_color(value) {
         Some(color) => {
-            s.text_color = Some(color.to_color_tokens());
+            s.text_color = Some(Value::Color(color));
             Ok(())
         }
         None => Err(invalid_value(class, value)),
@@ -579,7 +657,7 @@ fn rounded_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> 
         "4xl" => px(32.0),
         "full" => px(9999.0),
         _ => match arbitrary(size).and_then(parse_css_length) {
-            Some(len) => len.to_val_tokens(),
+            Some(len) => Value::Val(len),
             None => return Err(invalid_value(class, size)),
         },
     };
@@ -638,29 +716,101 @@ fn border_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> {
         return Ok(());
     }
     if let Some(len) = arbitrary(value).and_then(parse_css_length) {
-        s.set_all(width_props, len.to_val_tokens());
+        s.set_all(width_props, Value::Val(len));
         return Ok(());
     }
     if let Some(color) = parse_color(value) {
-        let tokens = color.to_color_tokens();
+        let color = Value::Color(color);
         for &slot in color_slots {
-            s.border_color[slot] = Some(tokens.clone());
+            s.border_color[slot] = Some(color.clone());
         }
         return Ok(());
     }
     Err(invalid_value(class, value))
 }
 
+/// Everything after `outline-`.
+///
+/// Width and color share one prefix, and are told apart exactly the way
+/// [`border_value`] tells them apart: a bare number is a literal pixel count
+/// (`outline-2` is 2px, not the 8px the spacing scale would give), an
+/// arbitrary value is a CSS length, and anything left over is tried as a
+/// color.
+fn outline_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> {
+    if let Some(value) = rest.strip_prefix("offset-") {
+        return match outline_length(value) {
+            Some(len) => {
+                s.outline_offset = Some(Value::Val(len));
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
+    }
+
+    match rest {
+        // `outline-style: none`. Bevy has no outline style, so "no outline"
+        // is a zero-width transparent one — inert either way, since the
+        // layout pass clamps a resolved outline width at zero. It stays a
+        // component on purpose: Bevy's own `Outline` documentation asks
+        // callers to hide an outline by color rather than by removing it,
+        // because inserting and removing one moves the entity between
+        // archetype tables.
+        "none" => {
+            s.outline_width = Some(px(0.0));
+            s.outline_color = Some(transparent());
+            return Ok(());
+        }
+        // `outline: 2px solid transparent; outline-offset: 2px` — the
+        // utility that keeps an outline in the layout while hiding it.
+        "hidden" => {
+            s.outline_width = Some(px(2.0));
+            s.outline_offset = Some(px(2.0));
+            s.outline_color = Some(transparent());
+            return Ok(());
+        }
+        "solid" | "dashed" | "dotted" | "double" => {
+            return Err(format!(
+                "unsupported class `{class}`: Bevy's `Outline` has no style field, \
+                 so every outline is solid"
+            ));
+        }
+        "current" | "inherit" => {
+            return Err(format!(
+                "unsupported class `{class}`: Bevy has no `currentColor` or `inherit`; \
+                 name a color explicitly"
+            ));
+        }
+        _ => {}
+    }
+
+    if let Some(len) = outline_length(rest) {
+        s.outline_width = Some(Value::Val(len));
+        return Ok(());
+    }
+    if let Some(color) = parse_color(rest) {
+        s.outline_color = Some(Value::Color(color));
+        return Ok(());
+    }
+    Err(invalid_value(class, rest))
+}
+
+/// An outline width or offset: a literal pixel count or an arbitrary length.
+fn outline_length(value: &str) -> Option<Length> {
+    if let Some(pixels) = parse_number(value) {
+        return Some(Length::Px(pixels));
+    }
+    arbitrary(value).and_then(parse_css_length)
+}
+
 fn z_value(s: &mut Styles, class: &str, value: &str, negative: bool) -> Result<(), String> {
     if value == "auto" {
-        s.z_index = Some(quote!(0i32));
+        s.z_index = Some(Value::I32(0));
         return Ok(());
     }
     let digits = arbitrary(value).unwrap_or(value);
     match digits.parse::<i32>() {
         Ok(z) => {
-            let z = if negative { -z } else { z };
-            s.z_index = Some(quote!(#z));
+            s.z_index = Some(Value::I32(if negative { -z } else { z }));
             Ok(())
         }
         Err(_) => Err(invalid_value(class, value)),
@@ -689,16 +839,15 @@ fn aspect_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> 
     }
 }
 
-fn grid_template(value: &str) -> Option<TokenStream> {
+fn grid_template(value: &str) -> Option<Value> {
     if value == "none" {
-        return Some(quote!(::std::vec::Vec::new()));
+        return Some(Value::GridTracks(None));
     }
     let count: u16 = value.parse().ok()?;
     if count == 0 {
         return None;
     }
-    // Tailwind's `repeat(n, minmax(0, 1fr))` == Bevy's `RepeatedGridTrack::flex`.
-    Some(quote!(::bevy::ui::RepeatedGridTrack::flex(#count, 1.0)))
+    Some(Value::GridTracks(Some(count)))
 }
 
 fn grid_placement_value(
@@ -782,7 +931,7 @@ fn apply_negative(s: &mut Styles, rest: &str, class: &str) -> Result<(), String>
         if let Some(value) = rest.strip_prefix(prefix) {
             return match parse_length(value, NEGATIVE_OPTS) {
                 Some(len) => {
-                    s.set_all(props, len.negate().to_val_tokens());
+                    s.set_all(props, Value::Val(len.negate()));
                     Ok(())
                 }
                 None => Err(invalid_value(class, value)),
@@ -791,6 +940,18 @@ fn apply_negative(s: &mut Styles, rest: &str, class: &str) -> Result<(), String>
     }
     if let Some(value) = rest.strip_prefix("z-") {
         return z_value(s, class, value, true);
+    }
+    // A negative offset tucks the outline inside the node's edge, which is
+    // the usual way to draw an inset focus ring. Bevy clamps it at half the
+    // node's shorter side.
+    if let Some(value) = rest.strip_prefix("outline-offset-") {
+        return match outline_length(value) {
+            Some(len) => {
+                s.outline_offset = Some(Value::Val(len.negate()));
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
+        };
     }
     Err(unknown_class(class))
 }
@@ -816,7 +977,10 @@ fn suggest(class: &str) -> Option<&'static str> {
         .map(|(_, candidate)| *candidate)
 }
 
-fn edit_distance(a: &str, b: &str) -> usize {
+/// Levenshtein distance, for "did you mean" suggestions. Shared with
+/// [`crate::variant`], which suggests misspelled variant prefixes the same
+/// way.
+pub fn edit_distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
     let mut row: Vec<usize> = (0..=b.len()).collect();
@@ -838,6 +1002,19 @@ fn edit_distance(a: &str, b: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expand(classes: &str) -> String {
+        let mut styles = Styles::default();
+        for class in classes.split_whitespace() {
+            apply_class(&mut styles, class).expect(classes);
+        }
+        crate::style::bundle_tokens(styles.into_components()).to_string()
+    }
+
+    fn error(class: &str) -> String {
+        let mut styles = Styles::default();
+        apply_class(&mut styles, class).unwrap_err()
+    }
 
     #[test]
     fn every_known_exact_class_applies() {
@@ -862,5 +1039,88 @@ mod tests {
         let mut styles = Styles::default();
         let error = apply_class(&mut styles, "p-oops").unwrap_err();
         assert!(error.contains("`oops`"), "unexpected message: {error}");
+    }
+
+    /// Width, offset and color are three slots, so the classes that set them
+    /// commute and any one of them alone still emits the component.
+    #[test]
+    fn outline_fields_are_independent_slots() {
+        assert_eq!(
+            expand("outline-2 outline-sky-500"),
+            expand("outline-sky-500 outline-2")
+        );
+        assert_eq!(
+            expand("outline-offset-2 outline-2"),
+            expand("outline-2 outline-offset-2")
+        );
+        // A width alone, an offset alone and a color alone are all enough.
+        for class in ["outline-2", "outline-offset-2", "outline-sky-500"] {
+            assert!(
+                expand(class).contains("Outline"),
+                "`{class}` emitted nothing"
+            );
+        }
+        // Bare `outline` is Tailwind's 1px width, which is also the width the
+        // other two pad with — so it is the same expansion as a lone offset
+        // of zero.
+        assert_eq!(expand("outline"), expand("outline-offset-0"));
+    }
+
+    /// `outline-2` is two pixels, not two spacing units: outline widths are
+    /// literal pixel counts, exactly like `border-2`.
+    #[test]
+    fn outline_widths_are_literal_pixels() {
+        assert!(expand("outline-2").contains("Px (2f32)"));
+        assert_eq!(expand("outline-4"), expand("outline-[4px]"));
+        assert_ne!(expand("outline-2"), expand("outline-offset-2"));
+    }
+
+    /// Both hiding utilities keep the component: Bevy's own `Outline` docs
+    /// ask callers to hide an outline by color rather than by removing it,
+    /// since that would move the entity between archetype tables.
+    #[test]
+    fn outline_none_and_hidden_stay_components() {
+        let none = expand("outline-none");
+        assert!(none.contains("Outline"), "outline-none emitted nothing");
+        assert!(none.contains("Srgba :: NONE"), "not transparent: {none}");
+        assert!(none.contains("Px (0f32)"), "not zero-width: {none}");
+
+        let hidden = expand("outline-hidden");
+        assert!(
+            hidden.contains("Srgba :: NONE"),
+            "not transparent: {hidden}"
+        );
+        assert!(hidden.contains("Px (2f32)"), "not 2px/2px: {hidden}");
+    }
+
+    #[test]
+    fn outline_rejections_name_the_bevy_limitation() {
+        for (class, needle) in [
+            ("outline-solid", "no style field"),
+            ("outline-dashed", "no style field"),
+            ("outline-dotted", "no style field"),
+            ("outline-double", "no style field"),
+            ("outline-current", "currentColor"),
+            ("outline-inherit", "currentColor"),
+        ] {
+            let message = error(class);
+            assert!(
+                message.contains(needle),
+                "`{class}` should mention `{needle}`: {message}"
+            );
+            assert!(
+                !message.contains("invalid value"),
+                "`{class}` fell through to a generic error: {message}"
+            );
+        }
+        // `ring-*` now has somewhere to point.
+        assert!(error("ring-2").contains("use `outline-*`"));
+    }
+
+    #[test]
+    fn a_bad_outline_value_reports_it() {
+        assert!(error("outline-nope").contains("`nope`"));
+        assert!(error("outline-offset-nope").contains("`nope`"));
+        assert!(error("-outline-offset-nope").contains("`nope`"));
     }
 }

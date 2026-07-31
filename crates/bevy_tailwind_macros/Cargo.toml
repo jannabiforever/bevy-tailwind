@@ -1,0 +1,21 @@
+[package]
+name = "bevy_tailwind_macros"
+description = "Implementation detail of bevy_tailwind: the `tailwind!` proc macro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+# Resolves the runtime crate's path in generated code, so that a renamed
+# or vendored `bevy_tailwind` still works.
+proc-macro-crate.workspace = true
+proc-macro2.workspace = true
+quote.workspace = true
+syn.workspace = true

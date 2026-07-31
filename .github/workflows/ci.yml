@@ -24,3 +24,11 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
+      # The default build is the only one the steps above see. `focus` is a
+      # default-on feature, so without this a break in the focus-less build —
+      # a `cfg` in the wrong place, a type only reachable through
+      # `bevy_input_focus` — would ship silently.
+      - name: Clippy (no default features)
+        run: cargo clippy --no-default-features -p bevy_tailwind --all-targets -- -D warnings
+      - name: Test (no default features)
+        run: cargo test --no-default-features -p bevy_tailwind
