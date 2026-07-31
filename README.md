@@ -702,6 +702,58 @@ Two notes that the table cannot hold:
   inserts a `TabIndex` for you. That is the single most common reason a `focus:`
   class appears to do nothing; see [Making focus work](#making-focus-work).
 
+## Scenes (`bsn!`)
+
+Bevy 0.19's `bsn!` composes `Scene`s, and no Bevy component is one, so a bundle
+cannot be written into a scene as it stands — `{tailwind!("flex")}` fails with
+``the trait bound `Node: Scene` is not satisfied``. The `bsn` Cargo feature adds
+`tw`, the adapter:
+
+```toml
+bevy_tailwind = { git = "...", features = ["bsn"] }
+```
+
+```rust
+use bevy::prelude::*;
+use bevy_tailwind::{tailwind, tw};
+
+let scene = bsn! {
+    {tw(tailwind!("flex flex-col gap-4 p-6 bg-slate-800 hover:bg-slate-700"))}
+    Children [
+        (Text::new("Hello, Tailwind!") {tw(tailwind!("text-2xl font-bold text-white"))})
+    ]
+};
+```
+
+The feature is off by default because it pulls in `bevy_scene`, and with it
+`bevy_asset`, which a crate spawning bundles directly does not otherwise need.
+Nothing else changes: the macro's output is identical either way.
+
+### One entity, one owner per component
+
+`tw` adds a *bundle template*, which Bevy inserts whole. Everything else in
+`bsn!` adds *patches*, which start from a component's `Default` and are applied
+**after** every bundle template. So on one entity, a `bsn!` patch of a component
+beats `tw`'s value of that same component entirely — not field by field, and
+regardless of which came first in the block:
+
+```rust
+// Don't: the patch replaces the whole `Node`, so `flex` and `p-4` are lost.
+bsn! {
+    {tw(tailwind!("flex p-4"))}
+    Node { width: percent(50.0) }
+}
+
+// Do: give the component one owner.
+bsn! {
+    {tw(tailwind!("flex p-4 w-1/2"))}
+}
+```
+
+Components `tailwind!` never emits are unaffected, so `Name`, your own markers,
+`Button`, `on(..)` observers and `Children` compose with `tw` as usual. The
+twelve it does emit are listed in [What the macro emits](#what-the-macro-emits).
+
 ## Values
 
 - **Spacing scale** is Tailwind's: one unit = 4px (`p-4` = 16px), `p-px` = 1px,

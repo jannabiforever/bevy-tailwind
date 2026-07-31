@@ -23,6 +23,16 @@ default = ["focus"]
 # `ui_api = [.., "bevy_input_focus", ..]`). Users on `bevy`'s defaults already
 # have it via `ui` -> `ui_api`.
 focus = ["bevy/bevy_input_focus"]
+# Adds `tw`, the adapter that lets a `tailwind!` bundle be written inside a
+# `bsn!` block. Off by default because it pulls in `bevy_scene` — and with it
+# `bevy_asset` — which a crate using `commands.spawn(tailwind!(..))` does not
+# otherwise need. The macro's output is the same either way.
+#
+# `bevy_asset` is listed because a scene resolves against an `AssetServer`, and
+# the `bevy` facade gates its `asset` module on this flag rather than on
+# `bevy_scene`. Enabling it here rather than in `[dev-dependencies]` keeps the
+# default build — which needs none of it — from paying for the tests.
+bsn = ["bevy/bevy_scene", "bevy/bevy_asset"]
 
 [dependencies]
 # The macro is an implementation detail and its expansion is versioned with

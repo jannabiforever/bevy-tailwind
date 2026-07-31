@@ -315,6 +315,31 @@
 //!   `hover:animate-spin` is a compile error — `animate-*` goes in the base
 //!   classes. There is no way to spell a custom `@keyframes` either; a class
 //!   string has nowhere to put one.
+//!
+//! # Scenes (`bsn!`)
+//!
+//! A `bsn!` block composes `Scene`s, and no Bevy component is one, so a bundle
+//! cannot be dropped into a scene as it stands. The `bsn` Cargo feature — off
+//! by default, because it pulls in `bevy_scene` — adds [`tw`], the adapter:
+//!
+//! ```rust,ignore
+//! use bevy::prelude::*;
+//! use bevy_tailwind::{tailwind, tw};
+//!
+//! let scene = bsn! {
+//!     {tw(tailwind!("flex flex-col gap-4 p-6 bg-slate-800 hover:bg-slate-700"))}
+//!     Children [
+//!         (Text::new("Hello, Tailwind!") {tw(tailwind!("text-2xl font-bold text-white"))})
+//!     ]
+//! };
+//! ```
+//!
+//! `tw` inserts its bundle whole, while the rest of `bsn!` patches components
+//! field by field starting from their [`Default`] — and the patches are applied
+//! last. So a component named on both sides of one entity keeps only the `bsn!`
+//! side, whatever the order in the block; give each component one owner.
+//! Everything `tailwind!` does not emit — `Name`, markers, `Button`, `on(..)`,
+//! `Children` — composes as usual. [`tw`]'s own documentation has the details.
 
 // So that this crate's own tests and examples can compile macro output that
 // names `::bevy_tailwind::*` — inside `src/`, the crate is otherwise only
@@ -323,6 +348,8 @@ extern crate self as bevy_tailwind;
 
 mod animate;
 mod plugin;
+#[cfg(feature = "bsn")]
+mod scene;
 mod slot;
 mod state;
 mod style;
@@ -332,6 +359,8 @@ mod write;
 pub use animate::{Animate, AnimateBase, AnimatePhase, drive_animations, on_add_animate};
 pub use bevy_tailwind_macros::tailwind;
 pub use plugin::{TailwindPlugin, TailwindSystems, apply_tw_style, drive_transitions};
+#[cfg(feature = "bsn")]
+pub use scene::tw;
 pub use slot::{PropMask, SLOT_COUNT, Set, Slot, SlotValue};
 #[cfg(feature = "focus")]
 pub use state::sync_focus;
