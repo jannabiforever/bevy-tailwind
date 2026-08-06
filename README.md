@@ -877,6 +877,7 @@ let button = tailwind!("bg-primary hover:bg-accent text-huge rounded-card p-4");
 
 | bevy_tailwind | bevy |
 |---------------|------|
+| 0.2 | 0.19 |
 | 0.1 | 0.19 |
 
 ## License

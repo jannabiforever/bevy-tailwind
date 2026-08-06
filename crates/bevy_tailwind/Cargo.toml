@@ -37,5 +37,5 @@ bsn = ["bevy/bevy_scene", "bevy/bevy_asset"]
 [dependencies]
 # The macro is an implementation detail and its expansion is versioned with
 # this crate, so the pin is exact.
-bevy_tailwind_macros = { path = "../bevy_tailwind_macros", version = "=0.1.1" }
+bevy_tailwind_macros = { path = "../bevy_tailwind_macros", version = "=0.2.0" }
 bevy.workspace = true
