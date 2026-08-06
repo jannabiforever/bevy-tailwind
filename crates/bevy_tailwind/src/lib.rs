@@ -127,11 +127,14 @@
 //! and everything around them is ignored, so a preset (a Tailwind v4
 //! `@theme` block, a shadcn/tweakcn theme) drops in nearly unchanged.
 //! `--color-*` tokens become utility colors (hex, `rgb()`, `hsl()`,
-//! `oklch()`, or `var()` chains); `--text-*` and `--radius-*` shadow and
-//! extend the font-size and radius presets (bare `rounded` reads
-//! `--radius`); `--spacing` rescales the whole numeric scale. Length tokens
-//! take `calc()` and `var()` too, so a preset's
-//! `--radius-card: calc(var(--radius) + 2px)` folds down to one `Val`.
+//! `oklch()`, or `var()` chains); `--text-*`, `--radius-*`, `--aspect-*`,
+//! `--font-weight-*` and `--ease-*` shadow and extend their preset families
+//! (bare `rounded` reads `--radius`); `--spacing` rescales the numeric
+//! scale, and `--spacing-gutter: 1.5rem` adds `p-gutter`-style named steps;
+//! `--default-transition-duration` / `--default-transition-timing-function`
+//! replace the transition defaults. Length tokens take `calc()` and `var()`
+//! too, so a preset's `--radius-card: calc(var(--radius) + 2px)` folds down
+//! to one `Val`.
 //! Tokens shadow the built-ins, and a token the file does not define stays
 //! a compile error. Editing the file rebuilds exactly the call sites that
 //! used its tokens.

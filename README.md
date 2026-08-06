@@ -528,7 +528,9 @@ let _ = tailwind!(
 ```
 
 Naming any one of the four sets all four: the unnamed ones come from Tailwind's
-defaults, 150ms and `ease-in-out`. Naming *only* the timing is a compile error,
+defaults, 150ms and `ease-in-out` (or the `--default-transition-duration` /
+`--default-transition-timing-function` theme tokens -- see
+[Theme tokens](#theme-tokens)). Naming *only* the timing is a compile error,
 because `duration-200` with no `transition-*` sets a duration on a property list
 of `none` -- legal upstream, and completely inert. Add `transition-colors`, or
 `transition-none` if you meant it.
@@ -795,9 +797,12 @@ properties become part of the class language, resolved at compile time:
   --color-link: var(--color-sky-500);     /* …or into the built-in palette */
 
   --spacing: 0.25rem;                     /* the numeric scale's base unit */
+  --spacing-gutter: 1.5rem;               /* enables p-gutter, gap-gutter  */
   --text-huge: 2.5rem;                    /* enables text-huge             */
   --radius: 0.625rem;                     /* bare `rounded`                */
   --radius-card: calc(var(--radius) + 2px); /* enables rounded-card        */
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1); /* enables ease-snappy        */
+  --default-transition-duration: 200ms;   /* what unset durations become   */
 }
 ```
 
@@ -826,7 +831,17 @@ let button = tailwind!("bg-primary hover:bg-accent text-huge rounded-card p-4");
   (`rounded-t-card`); bare `rounded` and side-only `rounded-t` read
   `--radius`, the token preset files use for their base radius.
 - `--spacing` rescales the whole numeric scale: with `--spacing: 0.3rem`,
-  `p-4` is 19.2px. `p-px` stays one physical pixel.
+  `p-4` is 19.2px. `p-px` stays one physical pixel. Named steps add their
+  own values: `--spacing-gutter: 1.5rem` enables `p-gutter`, `w-gutter`,
+  `gap-gutter`, and the rest of the length families.
+- `--aspect-*` (`--aspect-cinema: 21 / 9` enables `aspect-cinema`) and
+  `--font-weight-*` (`--font-weight-thick: 550` enables `font-thick`)
+  extend their families the same way.
+- `--ease-*` names easing curves -- `cubic-bezier(...)`, a CSS keyword, or
+  the `bevy:` escape hatch -- so `--ease-snappy` enables `ease-snappy`. And
+  `--default-transition-duration` / `--default-transition-timing-function`
+  replace the 150ms / `ease-in-out` defaults that fill unset transition
+  slots.
 - Length tokens take lengths, `calc()`, and `var()` chains -- a preset's
   derived token (`--radius-card: calc(var(--radius) + 2px)`) folds all the
   way down to one `Val`.
@@ -855,9 +870,8 @@ let button = tailwind!("bg-primary hover:bg-accent text-huge rounded-card p-4");
 - `w-min`/`w-max`/`w-fit` -- Bevy's `Val` has no content-based sizing.
 - Mixed-unit `calc()` (`calc(100% - 2rem)`) -- Bevy's `Val` holds a single
   unit, so only same-unit expressions can fold; the error explains this.
-- Named spacing steps (`--spacing-big` enabling `p-big`) -- `--spacing`
-  rescales the numeric scale only. `--font-*` (families are assets),
-  `--shadow-*`, and `--text-*--line-height` sub-tokens are not read either.
+- `--font-*` family tokens (fonts are assets in Bevy), `--shadow-*` tokens,
+  and `--text-*--line-height` sub-tokens.
 
 ## Compatibility
 

@@ -3,9 +3,9 @@
 
 use bevy::color::palettes::tailwind as palette;
 use bevy::color::{Alpha, Color, Srgba};
-use bevy::text::{FontSize, TextColor, TextFont};
+use bevy::text::{FontSize, FontWeight, TextColor, TextFont};
 use bevy::ui::{BackgroundColor, Node, Val};
-use bevy_tailwind::{TwStyle, tailwind};
+use bevy_tailwind::{Easing, TwStyle, tailwind};
 
 #[test]
 fn theme_tokens_are_utility_colors() {
@@ -138,4 +138,41 @@ fn the_spacing_token_drives_the_scale() {
     // `p-px` stays one physical pixel regardless of the unit.
     let node: Node = tailwind!("p-px");
     assert_eq!(node.padding.top, Val::Px(1.0));
+}
+
+#[test]
+fn named_spacing_steps_join_the_scale() {
+    let node: Node = tailwind!("p-big w-big -mt-big gap-x-big");
+    assert_eq!(node.padding.top, Val::Px(48.0));
+    assert_eq!(node.width, Val::Px(48.0));
+    assert_eq!(node.margin.top, Val::Px(-48.0));
+    assert_eq!(node.column_gap, Val::Px(48.0));
+}
+
+#[test]
+fn aspect_and_font_weight_tokens() {
+    let node: Node = tailwind!("aspect-cinema");
+    assert_eq!(node.aspect_ratio, Some(21.0 / 9.0));
+    // Built-in names the file doesn't shadow stay put.
+    let node: Node = tailwind!("aspect-video");
+    assert_eq!(node.aspect_ratio, Some(16.0 / 9.0));
+
+    let font: TextFont = tailwind!("font-thick");
+    assert_eq!(font.weight, FontWeight(550));
+    let font: TextFont = tailwind!("font-bold");
+    assert_eq!(font.weight, FontWeight::BOLD);
+}
+
+#[test]
+fn ease_tokens_and_transition_defaults() {
+    let style: TwStyle = tailwind!("transition-colors ease-snappy");
+    let transition = style.transition.expect("a named property list emits one");
+    assert_eq!(transition.easing, Easing::cubic_bezier(0.2, 0.0, 0.0, 1.0));
+
+    // The fixture pins `--default-transition-duration` / `-timing-function`
+    // to Tailwind's own defaults, so the unset slots here read the tokens.
+    let style: TwStyle = tailwind!("transition-colors");
+    let transition = style.transition.expect("a named property list emits one");
+    assert_eq!(transition.duration, 0.15);
+    assert_eq!(transition.easing, Easing::EASE_IN_OUT);
 }

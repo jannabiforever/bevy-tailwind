@@ -187,6 +187,11 @@ pub fn parse_length(value: &str, opts: LengthOpts) -> Option<Length> {
     if let Some(inner) = arbitrary(value) {
         return parse_css_length(inner);
     }
+    // `--spacing-*` theme tokens name their own steps (`--spacing-big`
+    // enables `p-big`, `w-big`, ...) and shadow the numeric scale.
+    if let Some(resolved) = crate::theme::token(&format!("spacing-{value}")) {
+        return resolved.ok().as_deref().and_then(parse_css_length);
+    }
     if let Some(px) = parse_scale(value) {
         return Some(Length::Px(px));
     }

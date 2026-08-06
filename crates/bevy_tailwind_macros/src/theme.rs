@@ -8,8 +8,10 @@
 //! Tokens named `--color-*` become utility colors: `--color-primary` enables
 //! `bg-primary`, `text-primary`, `border-primary/50`, and the rest.
 //! `--text-*` tokens shadow and extend the font-size presets, `--radius-*`
-//! (and bare `--radius`) the `rounded-*` presets, and `--spacing` rescales
-//! the whole spacing scale.
+//! (and bare `--radius`) the `rounded-*` presets, `--aspect-*`,
+//! `--font-weight-*` and `--ease-*` theirs; `--spacing` rescales the
+//! numeric scale and `--spacing-*` names its own steps; the
+//! `--default-transition-*` pair replaces the transition defaults.
 //!
 //! Values may be hex, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklch()`, or a
 //! `var(--other)` reference resolved through the file -- a chain that dead-ends
@@ -31,8 +33,8 @@ struct Theme {
     /// `Err` keeps the reason a declaration could not be resolved, so the
     /// class that names it can say why instead of a bare "invalid value".
     colors: HashMap<String, Result<ColorKind, String>>,
-    /// Every raw `--name: value` declaration, for the length-flavored tokens
-    /// (`--text-*`, `--radius-*`, `--spacing`), which resolve on demand.
+    /// Every raw `--name: value` declaration, for the non-color tokens
+    /// (`--text-*`, `--spacing-*`, `--ease-*`, ...), which resolve on demand.
     props: HashMap<String, String>,
     /// Absolute path of the file, for the `include_bytes!` rebuild tie.
     path: String,
@@ -97,10 +99,10 @@ fn current() -> Option<Arc<Theme>> {
         .clone()
 }
 
-/// A length-flavored theme token: `Some` iff the file declares `--{key}`,
+/// A theme token by full key: `Some` iff the file declares `--{key}`,
 /// carrying its value with every `var()` reference substituted -- or the
 /// reason substitution failed. Marks the theme used, for the rebuild tie.
-pub fn length_token(key: &str) -> Option<Result<String, String>> {
+pub fn token(key: &str) -> Option<Result<String, String>> {
     let theme = current()?;
     if !theme.props.contains_key(key) {
         return None;
@@ -112,7 +114,7 @@ pub fn length_token(key: &str) -> Option<Result<String, String>> {
 /// The `--spacing` base unit in pixels, if the file declares one. `p-4` is
 /// 4 x this; without the token the scale stays Tailwind's 0.25rem = 4px.
 pub fn spacing() -> Option<Result<f32, String>> {
-    Some(length_token("spacing")?.and_then(|value| spacing_unit(&value)))
+    Some(token("spacing")?.and_then(|value| spacing_unit(&value)))
 }
 
 fn spacing_unit(value: &str) -> Result<f32, String> {

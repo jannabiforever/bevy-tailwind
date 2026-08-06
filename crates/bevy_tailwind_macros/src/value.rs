@@ -2,9 +2,9 @@
 //!
 //! Classes resolve to a [`Value`], not to tokens: token generation happens
 //! once, at the very end, in [`Value::to_tokens`]. Keeping the accumulator
-//! typed is what lets merging and de-duplication be *structural* — the
+//! typed is what lets merging and de-duplication be *structural* -- the
 //! `BorderColor::all(..)` collapse compares parsed colors rather than
-//! rendered token strings — and it is what later work needs in order to tell
+//! rendered token strings -- and it is what later work needs in order to tell
 //! a color slot from a length slot without re-parsing its own output.
 
 use proc_macro2::TokenStream;
@@ -36,6 +36,26 @@ impl FontSize {
             FontSize::Vh(v) => quote!(::bevy::text::FontSize::Vh(#v)),
             FontSize::VMin(v) => quote!(::bevy::text::FontSize::VMin(#v)),
             FontSize::VMax(v) => quote!(::bevy::text::FontSize::VMax(#v)),
+        }
+    }
+}
+
+/// A `bevy::text::FontWeight` -- one of its named constants, or a bare
+/// number from a `--font-weight-*` theme token.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum FontWeight {
+    Named(&'static str),
+    Value(u16),
+}
+
+impl FontWeight {
+    pub fn to_tokens(self) -> TokenStream {
+        match self {
+            FontWeight::Named(name) => {
+                let name = format_ident!("{name}");
+                quote!(::bevy::text::FontWeight::#name)
+            }
+            FontWeight::Value(v) => quote!(::bevy::text::FontWeight(#v)),
         }
     }
 }

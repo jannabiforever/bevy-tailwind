@@ -12,9 +12,15 @@
   --color-link: var(--color-sky-500);          /* …or into the built-in palette */
 
   --spacing: 0.25rem;      /* the default, spelled out: p-4 = 4 x this = 16px */
+  --spacing-big: 3rem;     /* named step: p-big, w-big, gap-big, … */
   --text-huge: 2.5rem;     /* new size: text-huge */
   --text-sm: 15px;         /* shadows the built-in 14px */
   --radius: 6px;           /* bare `rounded` and side-only `rounded-t` */
   --radius-card: 0.75rem;  /* new name: rounded-card */
   --radius-derived: calc(var(--radius) + 2px); /* preset-style derived token */
+  --aspect-cinema: 21 / 9; /* new name: aspect-cinema */
+  --font-weight-thick: 550; /* new name: font-thick */
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1); /* new name: ease-snappy */
+  --default-transition-duration: 150ms;              /* the default, spelled out */
+  --default-transition-timing-function: ease-in-out; /* ditto */
 }
