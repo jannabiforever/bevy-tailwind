@@ -1,7 +1,7 @@
 //! Write Bevy UI the way you write Tailwind.
 //!
 //! The [`tailwind!`] macro turns a Tailwind utility class string into a Bevy
-//! component bundle at compile time — no runtime parsing, no stylesheet
+//! component bundle at compile time -- no runtime parsing, no stylesheet
 //! assets, and unknown classes are compile errors.
 //!
 //! ```rust,no_run
@@ -27,19 +27,19 @@
 //! The macro expands to a tuple of the components the classes imply, in a
 //! fixed order:
 //!
-//! 1. [`Node`](https://docs.rs/bevy/latest/bevy/ui/struct.Node.html) — layout
+//! 1. [`Node`](https://docs.rs/bevy/latest/bevy/ui/struct.Node.html) -- layout
 //!    (display, flex, grid, sizing, spacing, position, overflow, radius)
-//! 2. `BackgroundColor` — from `bg-*`
-//! 3. `BorderColor` — from `border-{color}`
-//! 4. `ZIndex` — from `z-*`
-//! 5. `TextFont` — from `text-{size}`, `font-{weight}`, `italic`
-//! 6. `TextLayout` — from `text-left`/`text-center`/…
-//! 7. `TextColor` — from `text-{color}`
-//! 8. `Visibility` — from `visible`/`invisible`
-//! 9. `BoxShadow` — from `shadow-*`
-//! 10. `TextShadow` — from `text-shadow-*`
-//! 11. `Outline` — from `outline-*`
-//! 12. [`TwStyle`] — from `hover:*`, `active:*`, `focus*:*`, `transition-*`,
+//! 2. `BackgroundColor` -- from `bg-*`
+//! 3. `BorderColor` -- from `border-{color}`
+//! 4. `ZIndex` -- from `z-*`
+//! 5. `TextFont` -- from `text-{size}`, `font-{weight}`, `italic`
+//! 6. `TextLayout` -- from `text-left`/`text-center`/...
+//! 7. `TextColor` -- from `text-{color}`
+//! 8. `Visibility` -- from `visible`/`invisible`
+//! 9. `BoxShadow` -- from `shadow-*`
+//! 10. `TextShadow` -- from `text-shadow-*`
+//! 11. `Outline` -- from `outline-*`
+//! 12. [`TwStyle`] -- from `hover:*`, `active:*`, `focus*:*`, `transition-*`,
 //!     `animate-*`
 //!
 //! Only what you name is emitted: `tailwind!("bg-red-500")` is just a
@@ -75,34 +75,83 @@
 //! # Values
 //!
 //! - The spacing scale is Tailwind's: one unit is 4px (`p-4` = 16px),
-//!   `p-px` = 1px.
+//!   `p-px` = 1px -- unless a `--spacing` theme token rescales it (see
+//!   [Theme tokens](#theme-tokens)).
 //! - Fractions become percentages (`w-1/2` = 50%), `w-full` = 100%,
 //!   `w-screen`/`h-screen` = 100vw/100vh.
 //! - Arbitrary values work where you'd expect: `w-[32px]`, `h-[50%]`,
 //!   `text-[18px]`, `bg-[#22ccff]`, `aspect-[21/9]`, `rounded-[3px]`.
 //!   `rem` values are converted at 16px/rem for layout and kept as
 //!   `FontSize::Rem` for text.
+//! - `calc()` folds at compile time inside arbitrary values:
+//!   `w-[calc(100%/3)]`, `h-[calc(1rem+4px)]`, `top-[calc(100%_-_25%)]`
+//!   (underscores read as spaces, Tailwind's convention). Only expressions
+//!   that reduce to a single unit fold -- `calc(100% - 2rem)` needs a unit
+//!   mix [`Val`](https://docs.rs/bevy/latest/bevy/ui/enum.Val.html) cannot
+//!   hold, and the compile error says exactly that.
 //! - Colors come from Bevy's built-in Tailwind palette
 //!   (`bevy::color::palettes::tailwind`): `bg-slate-900`, `text-amber-300`,
 //!   plus `white`, `black`, and `transparent`. Opacity modifiers are
 //!   supported: `bg-black/50`. Every color expands to a `Color::Srgba`
-//!   value — including `white`/`black`/`transparent`, which are *not*
+//!   value -- including `white`/`black`/`transparent`, which are *not*
 //!   `Color::WHITE`/`BLACK`/`NONE` (those are `LinearRgba` constants, and a
 //!   `Color` in one color space is never `==` to the same color in another).
 //!
+//! # Theme tokens
+//!
+//! Put a `tailwind.theme.css` next to your `Cargo.toml` and its custom
+//! properties become part of the class language, resolved to constants at
+//! compile time:
+//!
+//! ```css
+//! @theme {
+//!   --color-primary: #38bdf8;
+//!   --color-accent: var(--color-primary);
+//!   --color-link: var(--color-sky-500); /* the built-in palette, by reference */
+//!   --spacing: 0.25rem;                 /* the numeric scale's base unit */
+//!   --text-huge: 2.5rem;                /* enables text-huge */
+//!   --radius-card: 0.75rem;             /* enables rounded-card */
+//! }
+//! ```
+//!
+//! ```rust
+//! # use bevy_tailwind::tailwind;
+//! # use bevy::ui::BackgroundColor;
+//! // This crate's own tailwind.theme.css defines `--color-primary`,
+//! // `--text-huge`, and `--radius-card`.
+//! let card = tailwind!("bg-primary text-huge rounded-card p-4");
+//! # let _: (bevy::ui::Node, BackgroundColor, bevy::text::TextFont) = card;
+//! ```
+//!
+//! The file is ordinary CSS -- only `--name: value;` declarations are read
+//! and everything around them is ignored, so a preset (a Tailwind v4
+//! `@theme` block, a shadcn/tweakcn theme) drops in nearly unchanged.
+//! `--color-*` tokens become utility colors (hex, `rgb()`, `hsl()`,
+//! `oklch()`, or `var()` chains); `--text-*`, `--radius-*`, `--aspect-*`,
+//! `--font-weight-*` and `--ease-*` shadow and extend their preset families
+//! (bare `rounded` reads `--radius`); `--spacing` rescales the numeric
+//! scale, and `--spacing-gutter: 1.5rem` adds `p-gutter`-style named steps;
+//! `--default-transition-duration` / `--default-transition-timing-function`
+//! replace the transition defaults. Length tokens take `calc()` and `var()`
+//! too, so a preset's `--radius-card: calc(var(--radius) + 2px)` folds down
+//! to one `Val`.
+//! Tokens shadow the built-ins, and a token the file does not define stays
+//! a compile error. Editing the file rebuilds exactly the call sites that
+//! used its tokens.
+//!
 //! # Merging
 //!
-//! Classes merge last-one-wins per property, per side — `p-4 pl-2` pads
+//! Classes merge last-one-wins per property, per side -- `p-4 pl-2` pads
 //! left by 8px and everything else by 16px, and `border-2 border-t-4`
 //! thickens only the top edge, exactly like Tailwind.
 //!
 //! # Shadows
 //!
-//! `shadow-2xs` … `shadow-2xl` (and bare `shadow`, the v4 alias for
-//! `shadow-sm`) expand to `BoxShadow`; `text-shadow-2xs` … `text-shadow-lg`
+//! `shadow-2xs` ... `shadow-2xl` (and bare `shadow`, the v4 alias for
+//! `shadow-sm`) expand to `BoxShadow`; `text-shadow-2xs` ... `text-shadow-lg`
 //! expand to `TextShadow`. Size and color are independent, like Tailwind's
 //! own `--tw-shadow` / `--tw-shadow-color`, so `shadow-lg shadow-red-500/40`
-//! and `shadow-red-500/40 shadow-lg` agree — and a color with no size emits
+//! and `shadow-red-500/40 shadow-lg` agree -- and a color with no size emits
 //! nothing at all, matching upstream. `shadow-none` is an empty (inert)
 //! `BoxShadow`; `text-shadow-none` emits nothing.
 //!
@@ -121,14 +170,14 @@
 //! (1px wide, no offset, white).
 //!
 //! `outline-none` and `outline-hidden` keep the component and make it
-//! invisible rather than dropping it, as Bevy's own documentation asks —
+//! invisible rather than dropping it, as Bevy's own documentation asks --
 //! repeatedly inserting and removing an `Outline` moves the entity between
 //! archetype tables.
 //!
 //! # State variants
 //!
 //! `hover:`, `active:`, `focus:`, `focus-visible:` and `focus-within:` prefix
-//! any utility from the paint-and-edge subset — background, border colors and
+//! any utility from the paint-and-edge subset -- background, border colors and
 //! widths, corner radii, text color, z-index and outline:
 //!
 //! ```rust,no_run
@@ -158,15 +207,15 @@
 //! simply never fire.
 //!
 //! The cascade *writes* components; it never inserts them. That is invisible
-//! for almost everything — `Node` requires `BackgroundColor`, `BorderColor` and
+//! for almost everything -- `Node` requires `BackgroundColor`, `BorderColor` and
 //! `ZIndex`, the border widths and corner radii are `Node`'s own fields, and
-//! `Text` requires `TextColor` — but nothing in Bevy requires `Outline`. So a
+//! `Text` requires `TextColor` -- but nothing in Bevy requires `Outline`. So a
 //! class string whose variants name an outline and whose base does not gets an
 //! invisible `Outline` (zero width, transparent) added to the emitted tuple,
 //! which is what makes `focus-visible:outline-2` paint a ring rather than
 //! nothing at all.
 //!
-//! Utilities outside that subset are compile errors that name the reason —
+//! Utilities outside that subset are compile errors that name the reason --
 //! `hover:text-center` (`TextLayout` is not `PartialEq`), `hover:text-xl`
 //! (a changed `TextFont` re-shapes the text), `hover:grid-cols-3` (`Vec` track
 //! lists are not `const`), `hover:shadow-lg` (writing a `BoxShadow` allocates),
@@ -180,7 +229,7 @@
 //! three tiers of wiring, and without any of them a `focus:` class compiles,
 //! spawns and then never fires:
 //!
-//! 1. [`AutoFocus`](bevy::input_focus::AutoFocus) — a component hook, so it
+//! 1. [`AutoFocus`](bevy::input_focus::AutoFocus) -- a component hook, so it
 //!    works with `DefaultPlugins` and nothing else. Spawn it beside your style
 //!    and the entity is focused at spawn.
 //! 2. `TabNavigationPlugin` + `TabGroup` on an ancestor + `TabIndex` on the
@@ -192,7 +241,7 @@
 //!
 //! `focus-visible:` is narrower still. It is `focus:` **and**
 //! `InputFocusVisible`, which only `TabNavigationPlugin`'s keyboard handler
-//! ever sets to `true` — so mouse clicks give you `focus:` without the ring, as
+//! ever sets to `true` -- so mouse clicks give you `focus:` without the ring, as
 //! CSS intends, and gamepad/directional navigation gives you neither unless
 //! your app sets the flag itself.
 //!
@@ -207,14 +256,14 @@
 //!
 //! While [`TwStyle`] is present, the slots your classes name belong to this
 //! crate. A write of your own into one of them lasts until the next state
-//! change and is then overwritten by the cascade — reverting *is* writing the
+//! change and is then overwritten by the cascade -- reverting *is* writing the
 //! base value back. Slots no class names are never touched.
 //!
 //! ## Divergences from CSS
 //!
 //! Touch counts as hover: Tailwind gates `hover:` behind
 //! `@media (hover: hover)`, and Bevy has no capability query. Overlapping
-//! siblings both hover, because `Node` requires `FocusPolicy::Pass` — and
+//! siblings both hover, because `Node` requires `FocusPolicy::Pass` -- and
 //! conversely `bevy_ui::widget::Button` requires `FocusPolicy::Block`, so
 //! `hover:` on a `Button`'s ancestor stops working. Dragging off a pressed node
 //! keeps it pressed, and a press always implies a hover. `hover:text-*` does
@@ -241,8 +290,8 @@
 //! );
 //! ```
 //!
-//! Durations and delays are plain milliseconds — Tailwind v4 has no fixed
-//! scale — and arbitrary values take a CSS time: `duration-[0.25s]`,
+//! Durations and delays are plain milliseconds -- Tailwind v4 has no fixed
+//! scale -- and arbitrary values take a CSS time: `duration-[0.25s]`,
 //! `delay-[80ms]`. The curves are `ease-linear`, `ease-in`, `ease-out`,
 //! `ease-in-out` (the default) and `ease-initial`, plus
 //! `ease-[cubic-bezier(a,b,c,d)]` and, as an extension, `ease-[bevy:BackOut]`
@@ -290,8 +339,8 @@
 //! let _ = tailwind!("size-3 rounded-full bg-sky-400 animate-ping");
 //! ```
 //!
-//! They need no variant and nothing to react to — a loop runs on its own clock
-//! from the moment the entity appears — but they ride in the same [`TwStyle`],
+//! They need no variant and nothing to react to -- a loop runs on its own clock
+//! from the moment the entity appears -- but they ride in the same [`TwStyle`],
 //! so the component tuple does not grow. `animate-none` emits nothing at all.
 //! Per-entity state ([`AnimatePhase`], [`AnimateBase`]) arrives through
 //! `#[require]`; `UiTransform`, which the spin, ping and bounce keyframes
@@ -304,7 +353,7 @@
 //!
 //! - **There is no opacity in Bevy 0.19.** No `Opacity` component, nothing on
 //!   `Node`. So `animate-pulse` and `animate-ping` fade the *alpha of each
-//!   paint component on the entity* — background, border sides, text color,
+//!   paint component on the entity* -- background, border sides, text color,
 //!   outline color. Unlike CSS `opacity`, that does not composite the subtree:
 //!   a faded parent leaves its children at full strength. Fade the leaves.
 //! - **`animate-*` beats `transition-*` on the same slot**, matching CSS, so an
@@ -312,15 +361,15 @@
 //!   animation does *not* touch still transitions normally: `animate-pulse`
 //!   owns the alpha while `transition-colors` moves the hue underneath it.
 //! - **An animation is a property of the entity, not of one of its states**, so
-//!   `hover:animate-spin` is a compile error — `animate-*` goes in the base
+//!   `hover:animate-spin` is a compile error -- `animate-*` goes in the base
 //!   classes. There is no way to spell a custom `@keyframes` either; a class
 //!   string has nowhere to put one.
 //!
 //! # Scenes (`bsn!`)
 //!
 //! A `bsn!` block composes `Scene`s, and no Bevy component is one, so a bundle
-//! cannot be dropped into a scene as it stands. The `bsn` Cargo feature — off
-//! by default, because it pulls in `bevy_scene` — adds [`tw`], the adapter:
+//! cannot be dropped into a scene as it stands. The `bsn` Cargo feature -- off
+//! by default, because it pulls in `bevy_scene` -- adds [`tw`], the adapter:
 //!
 //! ```rust,ignore
 //! use bevy::prelude::*;
@@ -335,14 +384,14 @@
 //! ```
 //!
 //! `tw` inserts its bundle whole, while the rest of `bsn!` patches components
-//! field by field starting from their [`Default`] — and the patches are applied
+//! field by field starting from their [`Default`] -- and the patches are applied
 //! last. So a component named on both sides of one entity keeps only the `bsn!`
 //! side, whatever the order in the block; give each component one owner.
-//! Everything `tailwind!` does not emit — `Name`, markers, `Button`, `on(..)`,
-//! `Children` — composes as usual. [`tw`]'s own documentation has the details.
+//! Everything `tailwind!` does not emit -- `Name`, markers, `Button`, `on(..)`,
+//! `Children` -- composes as usual. [`tw`]'s own documentation has the details.
 
 // So that this crate's own tests and examples can compile macro output that
-// names `::bevy_tailwind::*` — inside `src/`, the crate is otherwise only
+// names `::bevy_tailwind::*` -- inside `src/`, the crate is otherwise only
 // reachable as `crate`. Doctests link by name and do not need it.
 extern crate self as bevy_tailwind;
 

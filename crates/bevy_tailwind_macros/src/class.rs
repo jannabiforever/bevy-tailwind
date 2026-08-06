@@ -6,9 +6,10 @@ use crate::color::{ColorKind, ColorValue, parse_color};
 use crate::shadow::{set_bare_box_shadow, try_shadow};
 use crate::style::{NodeProp, Styles};
 use crate::transition::try_transition;
-use crate::value::{FontSize, Value};
+use crate::value::{FontSize, FontWeight, Value};
 use crate::values::{
-    Length, LengthOpts, ScreenAxis, arbitrary, parse_css_length, parse_length, parse_number,
+    Length, LengthOpts, ScreenAxis, arbitrary, parse_calc, parse_css_length, parse_length,
+    parse_number,
 };
 
 use NodeProp::*;
@@ -312,12 +313,7 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
         "grid-flow-row-dense" => s.set(GridAutoFlow, ui("GridAutoFlow", "RowDense")),
         "grid-flow-col-dense" => s.set(GridAutoFlow, ui("GridAutoFlow", "ColumnDense")),
 
-        "aspect-square" => s.set(AspectRatio, aspect_ratio(1.0)),
-        "aspect-video" => s.set(AspectRatio, aspect_ratio(16.0 / 9.0)),
-        "aspect-auto" => s.set(AspectRatio, Value::AspectRatio(None)),
-
         "border" => s.set_all(BORDER_ALL, px(1.0)),
-        "rounded" => s.set_all(RADIUS_ALL, px(4.0)),
         // Tailwind's bare `outline` is `outline-width: 1px`.
         "outline" => s.outline_width = Some(px(1.0)),
 
@@ -327,16 +323,6 @@ fn try_exact(s: &mut Styles, class: &str) -> bool {
 
         "italic" => s.font_style = Some("Italic"),
         "not-italic" => s.font_style = Some("Normal"),
-
-        "font-thin" => s.font_weight = Some("THIN"),
-        "font-extralight" => s.font_weight = Some("EXTRA_LIGHT"),
-        "font-light" => s.font_weight = Some("LIGHT"),
-        "font-normal" => s.font_weight = Some("NORMAL"),
-        "font-medium" => s.font_weight = Some("MEDIUM"),
-        "font-semibold" => s.font_weight = Some("SEMIBOLD"),
-        "font-bold" => s.font_weight = Some("BOLD"),
-        "font-extrabold" => s.font_weight = Some("EXTRA_BOLD"),
-        "font-black" => s.font_weight = Some("BLACK"),
 
         "text-left" => s.text_justify = Some("Left"),
         "text-center" => s.text_justify = Some("Center"),
@@ -477,18 +463,19 @@ fn try_family(s: &mut Styles, class: &str) -> Result<(), String> {
         return text_value(s, class, value);
     }
 
-    if class.starts_with("font-") {
-        return Err(format!(
-            "unsupported class `{class}`: only font weights (`font-thin` through `font-black`) \
-             are supported; font families require font assets"
-        ));
+    if let Some(value) = class.strip_prefix("font-") {
+        return font_value(s, class, value);
     }
 
     if let Some(value) = class.strip_prefix("overflow-") {
         return overflow_value(s, class, value);
     }
 
-    if let Some(rest) = class.strip_prefix("rounded-") {
+    // Bare `rounded` rides along so its default can read the theme's
+    // `--radius`; it lives here rather than in `try_exact`, which cannot
+    // report a broken token.
+    if class == "rounded" || class.starts_with("rounded-") {
+        let rest = class.strip_prefix("rounded-").unwrap_or("");
         return rounded_value(s, class, rest);
     }
 
@@ -564,6 +551,21 @@ fn parse_float(value: &str) -> Option<f32> {
 }
 
 fn text_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
+    // `--text-*` theme tokens shadow the built-in sizes and add new ones
+    // (`--text-huge` enables `text-huge`).
+    if let Some(resolved) = crate::theme::token(&format!("text-{value}")) {
+        let token = resolved?;
+        return match font_size_value(&token) {
+            Some(size) => {
+                s.font_size = Some(size);
+                Ok(())
+            }
+            None => Err(format!(
+                "theme token `--text-{value}` has unsupported value `{token}`; \
+                 use px, rem, or a viewport unit"
+            )),
+        };
+    }
     const SIZES: &[(&str, f32)] = &[
         ("xs", 12.0),
         ("sm", 14.0),
@@ -587,22 +589,13 @@ fn text_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
     if let Some(inner) = arbitrary(value)
         && !inner.starts_with('#')
     {
-        if let Some(rem) = inner.strip_suffix("rem")
-            && let Some(v) = parse_number(rem)
-        {
-            s.font_size = Some(Value::FontSize(FontSize::Rem(v)));
-            return Ok(());
-        }
-        let size = match parse_css_length(inner) {
-            Some(Length::Px(v)) => FontSize::Px(v),
-            Some(Length::Vw(v)) => FontSize::Vw(v),
-            Some(Length::Vh(v)) => FontSize::Vh(v),
-            Some(Length::VMin(v)) => FontSize::VMin(v),
-            Some(Length::VMax(v)) => FontSize::VMax(v),
-            _ => return Err(invalid_value(class, value)),
+        return match font_size_value(inner) {
+            Some(size) => {
+                s.font_size = Some(size);
+                Ok(())
+            }
+            None => Err(invalid_value(class, value)),
         };
-        s.font_size = Some(Value::FontSize(size));
-        return Ok(());
     }
     match parse_color(value) {
         Some(color) => {
@@ -611,6 +604,25 @@ fn text_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
         }
         None => Err(invalid_value(class, value)),
     }
+}
+
+/// A font size from a CSS-ish length: `rem` stays `FontSize::Rem`, the rest
+/// go through [`parse_css_length`], so `calc()` folds here too.
+fn font_size_value(inner: &str) -> Option<Value> {
+    if let Some(rem) = inner.strip_suffix("rem")
+        && let Some(v) = parse_number(rem)
+    {
+        return Some(Value::FontSize(FontSize::Rem(v)));
+    }
+    let size = match parse_css_length(inner)? {
+        Length::Px(v) => FontSize::Px(v),
+        Length::Vw(v) => FontSize::Vw(v),
+        Length::Vh(v) => FontSize::Vh(v),
+        Length::VMin(v) => FontSize::VMin(v),
+        Length::VMax(v) => FontSize::VMax(v),
+        _ => return None,
+    };
+    Some(Value::FontSize(size))
 }
 
 fn overflow_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
@@ -644,6 +656,26 @@ fn rounded_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> 
             None => (RADIUS_ALL, rest),
         },
     };
+    // `--radius-*` theme tokens shadow the scale and add names; bare
+    // `rounded` (and side-only `rounded-t`) read `--radius`, the token
+    // preset files use for their base radius.
+    let token_key = if size.is_empty() {
+        "radius".to_string()
+    } else {
+        format!("radius-{size}")
+    };
+    if let Some(resolved) = crate::theme::token(&token_key) {
+        let token = resolved?;
+        return match parse_css_length(&token) {
+            Some(len) => {
+                s.set_all(corners, Value::Val(len));
+                Ok(())
+            }
+            None => Err(format!(
+                "theme token `--{token_key}` has unsupported value `{token}`"
+            )),
+        };
+    }
     let radius = match size {
         "" => px(4.0),
         "none" => px(0.0),
@@ -749,7 +781,7 @@ fn outline_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> 
 
     match rest {
         // `outline-style: none`. Bevy has no outline style, so "no outline"
-        // is a zero-width transparent one — inert either way, since the
+        // is a zero-width transparent one -- inert either way, since the
         // layout pass clamps a resolved outline width at zero. It stays a
         // component on purpose: Bevy's own `Outline` documentation asks
         // callers to hide an outline by color rather than by removing it,
@@ -760,7 +792,7 @@ fn outline_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> 
             s.outline_color = Some(transparent());
             return Ok(());
         }
-        // `outline: 2px solid transparent; outline-offset: 2px` — the
+        // `outline: 2px solid transparent; outline-offset: 2px` -- the
         // utility that keeps an outline in the layout while hiding it.
         "hidden" => {
             s.outline_width = Some(px(2.0));
@@ -818,25 +850,98 @@ fn z_value(s: &mut Styles, class: &str, value: &str, negative: bool) -> Result<(
 }
 
 fn aspect_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
-    let inner = arbitrary(value).unwrap_or(value);
-    let ratio = match inner.split_once('/') {
-        Some((w, h)) => {
-            let w = parse_number(w);
-            let h = parse_number(h).filter(|&h| h != 0.0);
-            match (w, h) {
-                (Some(w), Some(h)) => Some(w / h),
-                _ => None,
+    // `--aspect-*` theme tokens shadow the built-in names and add new ones
+    // (`--aspect-cinema: 21 / 9` enables `aspect-cinema`).
+    if let Some(resolved) = crate::theme::token(&format!("aspect-{value}")) {
+        let token = resolved?;
+        return match ratio(&token) {
+            Some(ratio) => {
+                s.set(AspectRatio, aspect_ratio(ratio));
+                Ok(())
             }
+            None => Err(format!(
+                "theme token `--aspect-{value}` has unsupported value `{token}`; \
+                 expected a ratio like `21 / 9`"
+            )),
+        };
+    }
+    match value {
+        "square" => {
+            s.set(AspectRatio, aspect_ratio(1.0));
+            return Ok(());
         }
-        None => parse_number(inner),
-    };
-    match ratio {
+        "video" => {
+            s.set(AspectRatio, aspect_ratio(16.0 / 9.0));
+            return Ok(());
+        }
+        "auto" => {
+            s.set(AspectRatio, Value::AspectRatio(None));
+            return Ok(());
+        }
+        _ => {}
+    }
+    match ratio(arbitrary(value).unwrap_or(value)) {
         Some(ratio) => {
             s.set(AspectRatio, aspect_ratio(ratio));
             Ok(())
         }
         None => Err(invalid_value(class, value)),
     }
+}
+
+/// `21/9` (spaces allowed, as theme tokens write them) or a plain number.
+fn ratio(inner: &str) -> Option<f32> {
+    match inner.split_once('/') {
+        Some((w, h)) => {
+            let w = parse_number(w.trim())?;
+            let h = parse_number(h.trim()).filter(|&h| h != 0.0)?;
+            Some(w / h)
+        }
+        None => parse_number(inner.trim()),
+    }
+}
+
+fn font_value(s: &mut Styles, class: &str, value: &str) -> Result<(), String> {
+    // `--font-weight-*` theme tokens shadow the named weights and add new
+    // ones (`--font-weight-thick: 550` enables `font-thick`).
+    if let Some(resolved) = crate::theme::token(&format!("font-weight-{value}")) {
+        let token = resolved?;
+        let weight = token
+            .trim()
+            .parse::<u16>()
+            .ok()
+            .filter(|weight| (1..=1000).contains(weight));
+        return match weight {
+            Some(weight) => {
+                s.font_weight = Some(FontWeight::Value(weight));
+                Ok(())
+            }
+            None => Err(format!(
+                "theme token `--font-weight-{value}` has unsupported value `{token}`; \
+                 expected a whole number in 1..=1000"
+            )),
+        };
+    }
+    let named = match value {
+        "thin" => "THIN",
+        "extralight" => "EXTRA_LIGHT",
+        "light" => "LIGHT",
+        "normal" => "NORMAL",
+        "medium" => "MEDIUM",
+        "semibold" => "SEMIBOLD",
+        "bold" => "BOLD",
+        "extrabold" => "EXTRA_BOLD",
+        "black" => "BLACK",
+        _ => {
+            return Err(format!(
+                "unsupported class `{class}`: only font weights (`font-thin` through \
+                 `font-black`, or a `--font-weight-*` theme token) are supported; font \
+                 families require font assets"
+            ));
+        }
+    };
+    s.font_weight = Some(FontWeight::Named(named));
+    Ok(())
 }
 
 fn grid_template(value: &str) -> Option<Value> {
@@ -957,7 +1062,38 @@ fn apply_negative(s: &mut Styles, rest: &str, class: &str) -> Result<(), String>
 }
 
 fn invalid_value(class: &str, value: &str) -> String {
-    format!("invalid value `{value}` in class `{class}`")
+    let mut message = format!("invalid value `{value}` in class `{class}`");
+    // A calc() that failed to fold explains itself -- a bare "invalid value"
+    // reads as "calc is unsupported", which is the opposite of the truth.
+    if let Some(start) = value.find("calc(") {
+        let end = value.rfind(')').map_or(value.len(), |i| i + 1);
+        if let Err(why) = parse_calc(&value[start..end]) {
+            message.push_str(&format!(": {why}"));
+        }
+    }
+    // Same for a theme token whose declaration could not be resolved: the
+    // class is spelled right, the CSS file is what needs the attention.
+    let base = value.rsplit_once('/').map_or(value, |(base, _)| base);
+    if let Some(why) = crate::theme::error_for(base) {
+        message.push_str(&format!(": {why}"));
+    }
+    // A scale-shaped value that failed while `--spacing` is broken: the
+    // token is the real culprit, not the class.
+    if parse_number(value).is_some()
+        && let Some(Err(why)) = crate::theme::spacing()
+    {
+        message.push_str(&format!(": {why}"));
+    }
+    // Likewise a named spacing step whose declaration is broken or not a
+    // length.
+    match crate::theme::token(&format!("spacing-{value}")) {
+        Some(Err(why)) => message.push_str(&format!(": {why}")),
+        Some(Ok(token)) if parse_css_length(&token).is_none() => message.push_str(&format!(
+            ": theme token `--spacing-{value}` has unsupported value `{token}`"
+        )),
+        _ => {}
+    }
+    message
 }
 
 fn unknown_class(class: &str) -> String {
@@ -1061,7 +1197,7 @@ mod tests {
             );
         }
         // Bare `outline` is Tailwind's 1px width, which is also the width the
-        // other two pad with — so it is the same expansion as a lone offset
+        // other two pad with -- so it is the same expansion as a lone offset
         // of zero.
         assert_eq!(expand("outline"), expand("outline-offset-0"));
     }

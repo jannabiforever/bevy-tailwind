@@ -10,7 +10,7 @@ use crate::animate::Animation;
 use crate::color::{ColorKind, ColorValue};
 use crate::shadow::{BoxShadowScale, TextShadowScale, box_shadow_tokens, text_shadow_tokens};
 use crate::transition::{Easing, TransitionProps};
-use crate::value::Value;
+use crate::value::{FontWeight, Value};
 use crate::values::Length;
 
 /// One independently overridable slot of [`bevy::ui::Node`].
@@ -114,8 +114,7 @@ pub struct Styles {
     pub border_color: [Option<Value>; 4],
     pub z_index: Option<Value>,
     pub font_size: Option<Value>,
-    /// A `FontWeight` associated-constant name, e.g. `BOLD`.
-    pub font_weight: Option<&'static str>,
+    pub font_weight: Option<FontWeight>,
     /// A `FontStyle` variant name: `Italic` or `Normal`.
     pub font_style: Option<&'static str>,
     pub text_color: Option<Value>,
@@ -125,7 +124,7 @@ pub struct Styles {
     pub visibility: Option<&'static str>,
     /// The `shadow-{size}` geometry. Size, color and the size's own alpha
     /// modifier are three independent slots, which is what makes
-    /// `shadow-lg shadow-red-500` and `shadow-red-500 shadow-lg` agree —
+    /// `shadow-lg shadow-red-500` and `shadow-red-500 shadow-lg` agree --
     /// upstream Tailwind splits them the same way, into `--tw-shadow` and
     /// `--tw-shadow-color`.
     pub box_shadow: Option<&'static BoxShadowScale>,
@@ -135,7 +134,7 @@ pub struct Styles {
     pub text_shadow: Option<&'static TextShadowScale>,
     pub text_shadow_color: Option<ColorValue>,
     pub text_shadow_alpha: Option<f32>,
-    /// `bevy::ui::Outline`'s three fields, one slot each — Tailwind sets them
+    /// `bevy::ui::Outline`'s three fields, one slot each -- Tailwind sets them
     /// with three separate declarations too, so `outline-2 outline-red-500`
     /// names two of them and leaves the third alone.
     pub outline_width: Option<Value>,
@@ -143,7 +142,7 @@ pub struct Styles {
     pub outline_color: Option<Value>,
     /// Which property groups `transition-*` puts in motion. `None` means no
     /// `transition-*` class was named at all, which is not the same as
-    /// [`TransitionProps::None`] — see [`crate::transition::check`].
+    /// [`TransitionProps::None`] -- see [`crate::transition::check`].
     pub transition: Option<TransitionProps>,
     /// `duration-*`, in seconds.
     pub duration: Option<f32>,
@@ -152,7 +151,7 @@ pub struct Styles {
     /// `ease-*`.
     pub easing: Option<Easing>,
     /// Which keyframe loop `animate-*` runs. `None` means no `animate-*` class
-    /// was named at all, which is not the same as [`Animation::None`] — the
+    /// was named at all, which is not the same as [`Animation::None`] -- the
     /// latter overrides an earlier `animate-spin`.
     pub animate: Option<Animation>,
 }
@@ -186,7 +185,7 @@ impl Styles {
     /// (`let (node, background): (Node, BackgroundColor) = tailwind!(..)`),
     /// so the order below is frozen and pinned by
     /// `components_come_out_in_a_fixed_order` in the `bevy_tailwind` crate's
-    /// `tests/tailwind.rs`. New components may only ever be **appended** —
+    /// `tests/tailwind.rs`. New components may only ever be **appended** --
     /// never inserted, never reordered, never removed. `TwStyle`, which is
     /// appended by [`crate::patch`] after this returns, is position 12.
     pub fn into_components(self) -> Vec<TokenStream> {
@@ -222,7 +221,7 @@ impl Styles {
             components.push(quote!(::bevy::camera::visibility::Visibility::#visibility));
         }
         // Positions 9 through 11. Appended after `Visibility`, never grouped
-        // with their kin further up — see the contract above.
+        // with their kin further up -- see the contract above.
         if let Some(box_shadow) = box_shadow_tokens(&self) {
             components.push(box_shadow);
         }
@@ -446,8 +445,8 @@ impl Styles {
             fields.push(quote!(font_size: #size));
         }
         if let Some(weight) = self.font_weight {
-            let weight = format_ident!("{weight}");
-            fields.push(quote!(weight: ::bevy::text::FontWeight::#weight));
+            let weight = weight.to_tokens();
+            fields.push(quote!(weight: #weight));
         }
         if let Some(style) = self.font_style {
             let style = format_ident!("{style}");
@@ -465,7 +464,7 @@ impl Styles {
     /// Fields nobody named are written out rather than spread over, for two
     /// reasons. `Outline` has no `DEFAULT` associated constant and its
     /// `Default` impl is not `const`, so `..Default::default()` would make
-    /// the whole expression non-const — and its default color is
+    /// the whole expression non-const -- and its default color is
     /// `Color::WHITE`, a `LinearRgba` constant, where this crate emits sRGB
     /// everywhere. The values below are `Outline::default()`'s, respelled:
     /// one pixel wide, flush against the node, white.

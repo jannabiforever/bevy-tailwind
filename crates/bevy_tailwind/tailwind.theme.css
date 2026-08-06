@@ -1,0 +1,26 @@
+/* The compile-time theme for this crate's own tests and doctests — and the
+   shape of the file any crate using bevy_tailwind can put next to its
+   Cargo.toml. It is ordinary CSS: selectors and at-rules are ignored, only
+   `--name: value` declarations count, and the `--color-*` ones become
+   utility colors (`--color-primary` → `bg-primary`, `text-primary/50`, …). */
+@theme {
+  --color-primary: #38bdf8;
+  --color-surface: oklch(0.6231 0.188 259.81); /* ≈ #3b82f6 */
+  --color-brand-500: hsl(217deg 91% 60%);      /* ≈ #3b82f6 too */
+  --color-danger: rgb(239 68 68 / 0.9);
+  --color-accent: var(--color-primary);        /* var() chains resolve in-file */
+  --color-link: var(--color-sky-500);          /* …or into the built-in palette */
+
+  --spacing: 0.25rem;      /* the default, spelled out: p-4 = 4 x this = 16px */
+  --spacing-big: 3rem;     /* named step: p-big, w-big, gap-big, … */
+  --text-huge: 2.5rem;     /* new size: text-huge */
+  --text-sm: 15px;         /* shadows the built-in 14px */
+  --radius: 6px;           /* bare `rounded` and side-only `rounded-t` */
+  --radius-card: 0.75rem;  /* new name: rounded-card */
+  --radius-derived: calc(var(--radius) + 2px); /* preset-style derived token */
+  --aspect-cinema: 21 / 9; /* new name: aspect-cinema */
+  --font-weight-thick: 550; /* new name: font-thick */
+  --ease-snappy: cubic-bezier(0.2, 0, 0, 1); /* new name: ease-snappy */
+  --default-transition-duration: 150ms;              /* the default, spelled out */
+  --default-transition-timing-function: ease-in-out; /* ditto */
+}

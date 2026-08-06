@@ -3,8 +3,8 @@
 //! Four independent slots that add up to one `bevy_tailwind::Transition`:
 //! which property groups travel, how long they take, how long they wait first,
 //! and the curve they follow. Naming any one of them is enough to emit the
-//! whole thing — the rest come from Tailwind's defaults, 150ms and
-//! `ease-in-out` (`theme.css:492-493`) — but naming *only* the timing is a
+//! whole thing -- the rest come from Tailwind's defaults, 150ms and
+//! `ease-in-out` (`theme.css:492-493`) -- but naming *only* the timing is a
 //! compile error, because a duration with no property list is a no-op upstream
 //! and a silent one here.
 //!
@@ -21,7 +21,7 @@ use crate::values::{arbitrary, parse_number};
 /// What `transition-*` says about *which* properties travel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TransitionProps {
-    /// `transition-none` — named, and deliberately empty.
+    /// `transition-none` -- named, and deliberately empty.
     None,
     /// A `bevy_tailwind::PropMask` associated constant, e.g. `COLORS`.
     Mask(&'static str),
@@ -64,6 +64,36 @@ impl Easing {
 const DEFAULT_DURATION: f32 = 0.15;
 const DEFAULT_EASING: Easing = Easing::Named("EASE_IN_OUT");
 
+/// The default duration, unless a `--default-transition-duration` theme
+/// token says otherwise. [`check`] validates this before [`tokens`] reads it.
+fn default_duration() -> Result<f32, String> {
+    match crate::theme::token("default-transition-duration") {
+        Some(Ok(value)) => parse_time(&value).ok_or_else(|| {
+            format!(
+                "theme token `--default-transition-duration` has unsupported value \
+                 `{value}`; expected a CSS time like `200ms` or `0.2s`"
+            )
+        }),
+        Some(Err(why)) => Err(why),
+        None => Ok(DEFAULT_DURATION),
+    }
+}
+
+/// The default curve, unless a `--default-transition-timing-function` theme
+/// token says otherwise. [`check`] validates this before [`tokens`] reads it.
+fn default_easing() -> Result<Easing, String> {
+    match crate::theme::token("default-transition-timing-function") {
+        Some(Ok(value)) => easing_value(&value).map_err(|why| {
+            format!(
+                "theme token `--default-transition-timing-function` has unsupported \
+                 value `{value}`: {why}"
+            )
+        }),
+        Some(Err(why)) => Err(why),
+        None => Ok(DEFAULT_EASING),
+    }
+}
+
 /// Applies a `transition-*` / `duration-*` / `delay-*` / `ease-*` class, or
 /// returns `None` if `class` belongs to some other family.
 pub fn try_transition(styles: &mut Styles, class: &str) -> Option<Result<(), String>> {
@@ -97,8 +127,8 @@ fn transition_value(styles: &mut Styles, class: &str, value: &str) -> Result<(),
         "colors" => "COLORS",
         // Bevy 0.19 has no opacity concept, and no slot reports this group, so
         // the class parses and then covers nothing. It is accepted rather than
-        // rejected because the alternative — a hard error on a class that is
-        // merely inert — would break class strings shared with a stylesheet.
+        // rejected because the alternative -- a hard error on a class that is
+        // merely inert -- would break class strings shared with a stylesheet.
         "opacity" => "OPACITY",
         // Likewise inert for now: shadow stacks own a `Vec`, so `hover:shadow-*`
         // is rejected up front and no shadow slot ever reaches a variant table.
@@ -129,7 +159,7 @@ fn transition_value(styles: &mut Styles, class: &str, value: &str) -> Result<(),
 /// milliseconds so that `duration-[250]` and `duration-250` agree.
 fn seconds(class: &str, value: &str) -> Result<f32, String> {
     // `duration-initial` resets the duration, which leaves the property with no
-    // travel time at all — an instant write.
+    // travel time at all -- an instant write.
     if value == "initial" {
         return Ok(0.0);
     }
@@ -163,13 +193,21 @@ fn parse_time(value: &str) -> Option<f32> {
 }
 
 fn easing(class: &str, value: &str) -> Result<Easing, String> {
+    // `--ease-*` theme tokens shadow the built-in names and add new ones
+    // (`--ease-snappy: cubic-bezier(0.2, 0, 0, 1)` enables `ease-snappy`).
+    if let Some(resolved) = crate::theme::token(&format!("ease-{value}")) {
+        let token = resolved?;
+        return easing_value(&token).map_err(|why| {
+            format!("theme token `--ease-{value}` has unsupported value `{token}`: {why}")
+        });
+    }
     match value {
         "linear" => return Ok(Easing::Linear),
         "in" => return Ok(Easing::Named("EASE_IN")),
         "out" => return Ok(Easing::Named("EASE_OUT")),
         "in-out" => return Ok(Easing::Named("EASE_IN_OUT")),
         // `--tw-ease: initial` falls back to the CSS `ease` keyword, which is
-        // cubic-bezier(0.25, 0.1, 0.25, 1) — a different curve from Tailwind's
+        // cubic-bezier(0.25, 0.1, 0.25, 1) -- a different curve from Tailwind's
         // own `ease-in-out`, despite the similar description.
         "initial" => return Ok(Easing::Named("EASE")),
         _ => {}
@@ -178,7 +216,8 @@ fn easing(class: &str, value: &str) -> Result<Easing, String> {
         return Err(invalid_value(class, value));
     };
     if let Some(variant) = inner.strip_prefix("bevy:") {
-        return bevy_easing(class, variant);
+        return bevy_easing_value(variant)
+            .map_err(|why| format!("invalid value `bevy:{variant}` in class `{class}`: {why}"));
     }
     let Some(arguments) = inner
         .strip_prefix("cubic-bezier(")
@@ -189,6 +228,38 @@ fn easing(class: &str, value: &str) -> Result<Easing, String> {
              `[cubic-bezier(x1,y1,x2,y2)]` or `[bevy:<EaseFunction variant>]`"
         ));
     };
+    cubic_bezier(arguments)
+        .map_err(|why| format!("invalid value `{inner}` in class `{class}`: {why}"))
+}
+
+/// An easing as a theme token spells it: a CSS keyword, `cubic-bezier(...)`,
+/// or the `bevy:` escape hatch.
+fn easing_value(value: &str) -> Result<Easing, String> {
+    match value {
+        "linear" => return Ok(Easing::Linear),
+        "ease" => return Ok(Easing::Named("EASE")),
+        "ease-in" => return Ok(Easing::Named("EASE_IN")),
+        "ease-out" => return Ok(Easing::Named("EASE_OUT")),
+        "ease-in-out" => return Ok(Easing::Named("EASE_IN_OUT")),
+        _ => {}
+    }
+    if let Some(variant) = value.strip_prefix("bevy:") {
+        return bevy_easing_value(variant);
+    }
+    match value
+        .strip_prefix("cubic-bezier(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        Some(arguments) => cubic_bezier(arguments),
+        None => Err(
+            "expected a CSS easing keyword, `cubic-bezier(x1,y1,x2,y2)`, or \
+             `bevy:<EaseFunction variant>`"
+                .to_string(),
+        ),
+    }
+}
+
+fn cubic_bezier(arguments: &str) -> Result<Easing, String> {
     // Tailwind writes spaces in an arbitrary value as `_`, and a class string
     // is split on whitespace, so both separators are stripped here.
     let points: Vec<&str> = arguments
@@ -197,26 +268,23 @@ fn easing(class: &str, value: &str) -> Result<Easing, String> {
         .collect();
     let &[x1, y1, x2, y2] = points.as_slice() else {
         return Err(format!(
-            "invalid value `{inner}` in class `{class}`: cubic-bezier takes exactly four \
-             numbers, got {}",
+            "cubic-bezier takes exactly four numbers, got {}",
             points.len()
         ));
     };
     let mut parsed = [0.0; 4];
     for (slot, point) in parsed.iter_mut().zip([x1, y1, x2, y2]) {
-        *slot = parse_signed_number(point).ok_or_else(|| {
-            format!("invalid value `{point}` in class `{class}`: expected a number")
-        })?;
+        *slot = parse_signed_number(point)
+            .ok_or_else(|| format!("expected a number, got `{point}`"))?;
     }
     let [x1, y1, x2, y2] = parsed;
     // The x coordinates are the *time* axis, which CSS requires to stay inside
     // the animation. The y coordinates are free, and overshooting them on
     // purpose is how a bezier bounces.
     if !(0.0..=1.0).contains(&x1) || !(0.0..=1.0).contains(&x2) {
-        return Err(format!(
-            "invalid value `{inner}` in class `{class}`: the x coordinates of a cubic-bezier \
-             are times and must be within 0..=1"
-        ));
+        return Err(
+            "the x coordinates of a cubic-bezier are times and must be within 0..=1".to_string(),
+        );
     }
     Ok(Easing::Bezier(x1, y1, x2, y2))
 }
@@ -274,24 +342,35 @@ const BEVY_EASINGS: &[&str] = &[
     "BounceInOut",
 ];
 
-fn bevy_easing(class: &str, variant: &str) -> Result<Easing, String> {
+fn bevy_easing_value(variant: &str) -> Result<Easing, String> {
     match BEVY_EASINGS.iter().find(|known| **known == variant) {
         Some(known) => Ok(Easing::Function((*known).to_string())),
-        None => Err(format!(
-            "invalid value `bevy:{variant}` in class `{class}`: expected a fieldless \
-             `EaseFunction` variant, e.g. `bevy:SmoothStep`, `bevy:BackOut` or \
-             `bevy:ElasticInOut`"
-        )),
+        None => Err(
+            "expected a fieldless `EaseFunction` variant, e.g. `bevy:SmoothStep`, \
+             `bevy:BackOut` or `bevy:ElasticInOut`"
+                .to_string(),
+        ),
     }
 }
 
 /// Rejects timing classes that describe a transition nobody turned on.
 ///
 /// Upstream, `duration-200` with no `transition-*` sets a duration on a
-/// property list of `none` — legal, and completely inert. Here it is a compile
+/// property list of `none` -- legal, and completely inert. Here it is a compile
 /// error instead, because the whole point of resolving classes at compile time
 /// is that a class which cannot do anything says so.
 pub fn check(styles: &Styles) -> Result<(), String> {
+    // A transition that will emit fills unset slots from the defaults, and
+    // the defaults may come from theme tokens -- validate them here, where
+    // there is a `Result` to carry the reason.
+    if emits(styles) {
+        if styles.duration.is_none() {
+            default_duration()?;
+        }
+        if styles.easing.is_none() {
+            default_easing()?;
+        }
+    }
     if styles.transition.is_some() {
         return Ok(());
     }
@@ -330,12 +409,16 @@ pub fn tokens(styles: &Styles, krate: &TokenStream) -> Option<TokenStream> {
         return None;
     };
     let mask = format_ident!("{mask}");
-    let duration = styles.duration.unwrap_or(DEFAULT_DURATION);
+    // `check` already rejected broken default tokens, so the fallbacks here
+    // are unreachable in a successful expansion.
+    let duration = styles
+        .duration
+        .unwrap_or_else(|| default_duration().unwrap_or(DEFAULT_DURATION));
     let delay = styles.delay.unwrap_or(0.0);
     let easing = styles
         .easing
-        .as_ref()
-        .unwrap_or(&DEFAULT_EASING)
+        .clone()
+        .unwrap_or_else(|| default_easing().unwrap_or(DEFAULT_EASING))
         .to_tokens(krate);
     Some(quote!(#krate::Transition {
         properties: #krate::PropMask::#mask,
@@ -386,7 +469,7 @@ mod tests {
             styles("transition-none").transition,
             Some(TransitionProps::None)
         );
-        // Named, so the timing classes are happy — and still emits nothing.
+        // Named, so the timing classes are happy -- and still emits nothing.
         assert!(tokens(&styles("transition-none duration-200"), &quote!(::krate)).is_none());
     }
 
