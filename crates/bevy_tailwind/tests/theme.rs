@@ -89,3 +89,53 @@ fn calc_expressions_fold_at_compile_time() {
     let font: TextFont = tailwind!("text-[calc(16px*2)]");
     assert_eq!(font.font_size, FontSize::Px(32.0));
 }
+
+#[test]
+fn text_tokens_shadow_and_extend_the_size_table() {
+    // `--text-huge` invents a size; rem stays rem, as with `text-[2.5rem]`.
+    let font: TextFont = tailwind!("text-huge");
+    assert_eq!(font.font_size, FontSize::Rem(2.5));
+    // `--text-sm: 15px` shadows the built-in 14px...
+    let font: TextFont = tailwind!("text-sm");
+    assert_eq!(font.font_size, FontSize::Px(15.0));
+    // ...and the sizes the file doesn't name keep their defaults.
+    let font: TextFont = tailwind!("text-base");
+    assert_eq!(font.font_size, FontSize::Px(16.0));
+}
+
+#[test]
+fn radius_tokens_cover_names_sides_and_the_bare_default() {
+    let node: Node = tailwind!("rounded-card");
+    assert_eq!(node.border_radius.top_left, Val::Px(12.0));
+    assert_eq!(node.border_radius.bottom_right, Val::Px(12.0));
+
+    // Side splitting happens before the token lookup, so names work there too.
+    let node: Node = tailwind!("rounded-t-card");
+    assert_eq!(node.border_radius.top_left, Val::Px(12.0));
+    assert_eq!(node.border_radius.bottom_left, Val::ZERO);
+
+    // Bare `rounded` (and side-only `rounded-t`) read `--radius`...
+    let node: Node = tailwind!("rounded");
+    assert_eq!(node.border_radius.top_left, Val::Px(6.0));
+
+    // ...and a preset-style derived token folds through var() into calc().
+    let node: Node = tailwind!("rounded-derived");
+    assert_eq!(node.border_radius.top_left, Val::Px(8.0));
+
+    // Built-in names the file doesn't shadow stay put.
+    let node: Node = tailwind!("rounded-lg");
+    assert_eq!(node.border_radius.top_left, Val::Px(8.0));
+}
+
+#[test]
+fn the_spacing_token_drives_the_scale() {
+    // The fixture spells out the default `--spacing: 0.25rem`, so every
+    // spacing class in this whole test crate runs through the token path.
+    let node: Node = tailwind!("p-4 gap-3.5 w-11");
+    assert_eq!(node.padding.top, Val::Px(16.0));
+    assert_eq!(node.column_gap, Val::Px(14.0));
+    assert_eq!(node.width, Val::Px(44.0));
+    // `p-px` stays one physical pixel regardless of the unit.
+    let node: Node = tailwind!("p-px");
+    assert_eq!(node.padding.top, Val::Px(1.0));
+}

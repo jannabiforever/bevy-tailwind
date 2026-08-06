@@ -10,4 +10,11 @@
   --color-danger: rgb(239 68 68 / 0.9);
   --color-accent: var(--color-primary);        /* var() chains resolve in-file */
   --color-link: var(--color-sky-500);          /* …or into the built-in palette */
+
+  --spacing: 0.25rem;      /* the default, spelled out: p-4 = 4 x this = 16px */
+  --text-huge: 2.5rem;     /* new size: text-huge */
+  --text-sm: 15px;         /* shadows the built-in 14px */
+  --radius: 6px;           /* bare `rounded` and side-only `rounded-t` */
+  --radius-card: 0.75rem;  /* new name: rounded-card */
+  --radius-derived: calc(var(--radius) + 2px); /* preset-style derived token */
 }

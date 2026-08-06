@@ -106,12 +106,19 @@ pub fn parse_number(token: &str) -> Option<f32> {
 
 /// Parses a value from the Tailwind spacing scale into pixels.
 ///
-/// One spacing unit is `0.25rem` = 4px (`p-4` = 16px); `px` is one pixel.
+/// One spacing unit is the theme's `--spacing`, defaulting to Tailwind's
+/// `0.25rem` = 4px (`p-4` = 16px); `px` is one pixel either way.
 pub fn parse_scale(token: &str) -> Option<f32> {
     if token == "px" {
         return Some(1.0);
     }
-    parse_number(token).map(|n| n * 4.0)
+    let unit = match crate::theme::spacing() {
+        Some(Ok(unit)) => unit,
+        // The class fails, and `invalid_value` names the broken token.
+        Some(Err(_)) => return None,
+        None => 4.0,
+    };
+    parse_number(token).map(|n| n * unit)
 }
 
 /// Parses a fraction like `1/2` into a percentage.

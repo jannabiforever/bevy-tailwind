@@ -75,7 +75,8 @@
 //! # Values
 //!
 //! - The spacing scale is Tailwind's: one unit is 4px (`p-4` = 16px),
-//!   `p-px` = 1px.
+//!   `p-px` = 1px -- unless a `--spacing` theme token rescales it (see
+//!   [Theme tokens](#theme-tokens)).
 //! - Fractions become percentages (`w-1/2` = 50%), `w-full` = 100%,
 //!   `w-screen`/`h-screen` = 100vw/100vh.
 //! - Arbitrary values work where you'd expect: `w-[32px]`, `h-[50%]`,
@@ -96,34 +97,44 @@
 //!   `Color::WHITE`/`BLACK`/`NONE` (those are `LinearRgba` constants, and a
 //!   `Color` in one color space is never `==` to the same color in another).
 //!
-//! # Theme colors
+//! # Theme tokens
 //!
-//! Put a `tailwind.theme.css` next to your `Cargo.toml` and its `--color-*`
-//! custom properties become utility colors, resolved to constants at compile
-//! time:
+//! Put a `tailwind.theme.css` next to your `Cargo.toml` and its custom
+//! properties become part of the class language, resolved to constants at
+//! compile time:
 //!
 //! ```css
 //! @theme {
 //!   --color-primary: #38bdf8;
 //!   --color-accent: var(--color-primary);
 //!   --color-link: var(--color-sky-500); /* the built-in palette, by reference */
+//!   --spacing: 0.25rem;                 /* the numeric scale's base unit */
+//!   --text-huge: 2.5rem;                /* enables text-huge */
+//!   --radius-card: 0.75rem;             /* enables rounded-card */
 //! }
 //! ```
 //!
 //! ```rust
 //! # use bevy_tailwind::tailwind;
 //! # use bevy::ui::BackgroundColor;
-//! // This crate's own tailwind.theme.css defines `--color-primary`.
-//! let background: BackgroundColor = tailwind!("bg-primary");
+//! // This crate's own tailwind.theme.css defines `--color-primary`,
+//! // `--text-huge`, and `--radius-card`.
+//! let card = tailwind!("bg-primary text-huge rounded-card p-4");
+//! # let _: (bevy::ui::Node, BackgroundColor, bevy::text::TextFont) = card;
 //! ```
 //!
 //! The file is ordinary CSS -- only `--name: value;` declarations are read
 //! and everything around them is ignored, so a preset (a Tailwind v4
-//! `@theme` block, a shadcn/tweakcn theme) drops in nearly unchanged. Values
-//! may be hex, `rgb()`, `hsl()`, `oklch()`, or `var()` chains through the
-//! file; tokens shadow the built-in palette, and a token the file does not
-//! define stays a compile error. Editing the file rebuilds exactly the call
-//! sites that used its tokens.
+//! `@theme` block, a shadcn/tweakcn theme) drops in nearly unchanged.
+//! `--color-*` tokens become utility colors (hex, `rgb()`, `hsl()`,
+//! `oklch()`, or `var()` chains); `--text-*` and `--radius-*` shadow and
+//! extend the font-size and radius presets (bare `rounded` reads
+//! `--radius`); `--spacing` rescales the whole numeric scale. Length tokens
+//! take `calc()` and `var()` too, so a preset's
+//! `--radius-card: calc(var(--radius) + 2px)` folds down to one `Val`.
+//! Tokens shadow the built-ins, and a token the file does not define stays
+//! a compile error. Editing the file rebuilds exactly the call sites that
+//! used its tokens.
 //!
 //! # Merging
 //!

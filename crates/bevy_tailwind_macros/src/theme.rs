@@ -7,6 +7,9 @@
 //! and at-rule around them, so real-world preset CSS drops in unchanged.
 //! Tokens named `--color-*` become utility colors: `--color-primary` enables
 //! `bg-primary`, `text-primary`, `border-primary/50`, and the rest.
+//! `--text-*` tokens shadow and extend the font-size presets, `--radius-*`
+//! (and bare `--radius`) the `rounded-*` presets, and `--spacing` rescales
+//! the whole spacing scale.
 //!
 //! Values may be hex, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklch()`, or a
 //! `var(--other)` reference resolved through the file -- a chain that dead-ends
@@ -28,12 +31,15 @@ struct Theme {
     /// `Err` keeps the reason a declaration could not be resolved, so the
     /// class that names it can say why instead of a bare "invalid value".
     colors: HashMap<String, Result<ColorKind, String>>,
+    /// Every raw `--name: value` declaration, for the length-flavored tokens
+    /// (`--text-*`, `--radius-*`, `--spacing`), which resolve on demand.
+    props: HashMap<String, String>,
     /// Absolute path of the file, for the `include_bytes!` rebuild tie.
     path: String,
 }
 
 thread_local! {
-    /// Whether the current expansion resolved a theme color. `expand` reads
+    /// Whether the current expansion resolved a theme token. `expand` reads
     /// this to decide whether to tie the call site to the file.
     static USED: Cell<bool> = const { Cell::new(false) };
 }
@@ -57,9 +63,9 @@ pub fn reset_used() {
     USED.set(false);
 }
 
-/// The theme file's absolute path, if this expansion resolved a color from it.
-/// The macro emits an `include_bytes!` of the path so that editing the file
-/// rebuilds exactly the call sites that depend on it. Clears the flag.
+/// The theme file's absolute path, if this expansion resolved a token from
+/// it. The macro emits an `include_bytes!` of the path so that editing the
+/// file rebuilds exactly the call sites that depend on it. Clears the flag.
 pub fn take_used() -> Option<String> {
     USED.replace(false)
         .then(|| current().map(|theme| theme.path.clone()))
@@ -81,12 +87,103 @@ fn current() -> Option<Arc<Theme>> {
         .entry(path.clone())
         .or_insert_with(|| {
             let css = std::fs::read_to_string(&path).ok()?;
+            let props = parse_custom_properties(&css);
             Some(Arc::new(Theme {
-                colors: resolve_colors(&parse_custom_properties(&css)),
+                colors: resolve_colors(&props),
+                props,
                 path: path.to_string_lossy().into_owned(),
             }))
         })
         .clone()
+}
+
+/// A length-flavored theme token: `Some` iff the file declares `--{key}`,
+/// carrying its value with every `var()` reference substituted -- or the
+/// reason substitution failed. Marks the theme used, for the rebuild tie.
+pub fn length_token(key: &str) -> Option<Result<String, String>> {
+    let theme = current()?;
+    if !theme.props.contains_key(key) {
+        return None;
+    }
+    USED.set(true);
+    Some(chase_value(&theme.props, key, 0))
+}
+
+/// The `--spacing` base unit in pixels, if the file declares one. `p-4` is
+/// 4 x this; without the token the scale stays Tailwind's 0.25rem = 4px.
+pub fn spacing() -> Option<Result<f32, String>> {
+    Some(length_token("spacing")?.and_then(|value| spacing_unit(&value)))
+}
+
+fn spacing_unit(value: &str) -> Result<f32, String> {
+    match crate::values::parse_css_length(value) {
+        Some(crate::values::Length::Px(px)) if px > 0.0 => Ok(px),
+        _ => Err(format!(
+            "`--spacing` in {FILE_NAME} must be a positive px or rem length, not `{value}`"
+        )),
+    }
+}
+
+/// The declared value of `--{key}` with every `var()` substituted,
+/// recursively. Depth-limited so cycles surface as errors instead of hangs.
+fn chase_value(props: &HashMap<String, String>, key: &str, depth: u32) -> Result<String, String> {
+    if depth > 8 {
+        return Err(format!(
+            "`--{key}` is a circular var() chain in {FILE_NAME}"
+        ));
+    }
+    let value = props
+        .get(key)
+        .ok_or_else(|| format!("`--{key}` is not defined in {FILE_NAME}"))?;
+    substitute_vars(props, value, depth)
+}
+
+/// Replaces each `var(--target[, fallback])` in `value` with the target's
+/// chased value -- or the fallback when the target is not declared. This is
+/// what lets a preset's derived tokens (`calc(var(--radius) - 4px)`) fold.
+fn substitute_vars(
+    props: &HashMap<String, String>,
+    value: &str,
+    depth: u32,
+) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(position) = rest.find("var(") {
+        out.push_str(&rest[..position]);
+        let inner_start = position + 4;
+        let inner_end = matching_paren(&rest[inner_start..])
+            .ok_or_else(|| format!("unbalanced `var(` in `{value}` in {FILE_NAME}"))?
+            + inner_start;
+        let inner = &rest[inner_start..inner_end];
+        let (target, fallback) = match inner.split_once(',') {
+            Some((target, fallback)) => (target.trim(), Some(fallback.trim())),
+            None => (inner.trim(), None),
+        };
+        let Some(target) = target.strip_prefix("--") else {
+            return Err(format!("malformed reference `var({inner})` in {FILE_NAME}"));
+        };
+        match (props.contains_key(target), fallback) {
+            (false, Some(fallback)) => out.push_str(&substitute_vars(props, fallback, depth + 1)?),
+            _ => out.push_str(&chase_value(props, target, depth + 1)?),
+        }
+        rest = &rest[inner_end + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+/// Index of the `)` closing the parenthesis just before `s`, minding nesting.
+fn matching_paren(s: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (i, byte) in s.bytes().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' if depth == 0 => return Some(i),
+            b')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Every `--name: value` declaration in the file, keyed without the leading
@@ -364,6 +461,41 @@ mod tests {
         assert!(colors["spin"].as_ref().unwrap_err().contains("circular"));
         assert!(colors["mixed"].as_ref().unwrap_err().contains("color-mix"));
         assert!(colors["gone"].as_ref().unwrap_err().contains("not defined"));
+    }
+
+    #[test]
+    fn length_tokens_chase_vars_including_inside_calc() {
+        let props = parse_custom_properties(
+            "--radius: 6px;\n\
+             --radius-derived: calc(var(--radius) + 2px);\n\
+             --pad: var(--missing, 0.5rem);\n\
+             --a: var(--b);\n--b: var(--a);",
+        );
+        assert_eq!(
+            chase_value(&props, "radius-derived", 0).unwrap(),
+            "calc(6px + 2px)"
+        );
+        assert_eq!(chase_value(&props, "pad", 0).unwrap(), "0.5rem");
+        assert!(
+            chase_value(&props, "a", 0)
+                .unwrap_err()
+                .contains("circular")
+        );
+        assert!(
+            chase_value(&props, "nope", 0)
+                .unwrap_err()
+                .contains("not defined")
+        );
+    }
+
+    #[test]
+    fn the_spacing_unit_is_a_positive_pixel_length() {
+        assert_eq!(spacing_unit("0.25rem"), Ok(4.0));
+        assert_eq!(spacing_unit("3px"), Ok(3.0));
+        assert_eq!(spacing_unit("calc(0.25rem/2)"), Ok(2.0));
+        assert!(spacing_unit("50%").is_err());
+        assert!(spacing_unit("0px").is_err());
+        assert!(spacing_unit("auto").is_err());
     }
 
     #[test]

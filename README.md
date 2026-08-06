@@ -757,7 +757,8 @@ twelve it does emit are listed in [What the macro emits](#what-the-macro-emits).
 ## Values
 
 - **Spacing scale** is Tailwind's: one unit = 4px (`p-4` = 16px), `p-px` = 1px,
-  and any number works (`gap-3.5` = 14px).
+  and any number works (`gap-3.5` = 14px). A `--spacing` theme token rescales
+  it -- see [Theme tokens](#theme-tokens).
 - **Fractions** become percentages: `w-1/2` = 50%, `basis-2/3` ≈ 66.7%.
 - **Keywords**: `w-full` = 100%, `w-screen` = 100vw, `h-screen` = 100vh, `m-auto`.
 - **Arbitrary values**: `w-[32px]`, `h-[50%]`, `top-[3vh]`, `rounded-[3px]`,
@@ -780,10 +781,10 @@ twelve it does emit are listed in [What the macro emits](#what-the-macro-emits).
   latter is a `LinearRgba` constant, and `Color`'s `PartialEq` is per color
   space.
 
-## Theme colors
+## Theme tokens
 
-Put a `tailwind.theme.css` next to your `Cargo.toml` and its `--color-*`
-custom properties become utility colors, resolved at compile time:
+Put a `tailwind.theme.css` next to your `Cargo.toml` and its custom
+properties become part of the class language, resolved at compile time:
 
 ```css
 @theme {
@@ -792,11 +793,16 @@ custom properties become utility colors, resolved at compile time:
   --color-danger: rgb(239 68 68 / 0.9);
   --color-accent: var(--color-primary);   /* var() chains resolve in-file  */
   --color-link: var(--color-sky-500);     /* …or into the built-in palette */
+
+  --spacing: 0.25rem;                     /* the numeric scale's base unit */
+  --text-huge: 2.5rem;                    /* enables text-huge             */
+  --radius: 0.625rem;                     /* bare `rounded`                */
+  --radius-card: calc(var(--radius) + 2px); /* enables rounded-card        */
 }
 ```
 
 ```rust
-let button = tailwind!("bg-primary hover:bg-accent text-white");
+let button = tailwind!("bg-primary hover:bg-accent text-huge rounded-card p-4");
 ```
 
 - The file is ordinary CSS: only `--name: value;` declarations are read, and
@@ -813,10 +819,21 @@ let button = tailwind!("bg-primary hover:bg-accent text-white");
   runtime lookup, and a token the file doesn't define stays a compile error
   like any other unknown class. A baked alpha (`rgb(... / 0.9)`) composes with
   opacity modifiers the way hex alphas do: `bg-danger/25` wins.
-- Theme tokens shadow the built-in palette (defining `--color-red-500`
-  overrides `RED_500`), the way a user `@theme` overrides Tailwind's
-  defaults.
-- Each `tailwind!` call that resolves a theme color ties itself to the file
+- `--text-*` tokens shadow and extend the font sizes: `--text-sm: 15px`
+  re-sizes `text-sm`, `--text-huge: 2.5rem` enables `text-huge` (`rem` stays
+  `FontSize::Rem`, exactly as with `text-[2.5rem]`).
+- `--radius-*` does the same for `rounded-*`, sides included
+  (`rounded-t-card`); bare `rounded` and side-only `rounded-t` read
+  `--radius`, the token preset files use for their base radius.
+- `--spacing` rescales the whole numeric scale: with `--spacing: 0.3rem`,
+  `p-4` is 19.2px. `p-px` stays one physical pixel.
+- Length tokens take lengths, `calc()`, and `var()` chains -- a preset's
+  derived token (`--radius-card: calc(var(--radius) + 2px)`) folds all the
+  way down to one `Val`.
+- Theme tokens shadow the built-ins (defining `--color-red-500` overrides
+  `RED_500`, `--text-sm` overrides the 14px preset), the way a user `@theme`
+  overrides Tailwind's defaults.
+- Each `tailwind!` call that resolves a theme token ties itself to the file
   with an `include_bytes!`, so editing the CSS rebuilds exactly the call
   sites that depend on it -- and nothing else.
 
@@ -838,8 +855,9 @@ let button = tailwind!("bg-primary hover:bg-accent text-white");
 - `w-min`/`w-max`/`w-fit` -- Bevy's `Val` has no content-based sizing.
 - Mixed-unit `calc()` (`calc(100% - 2rem)`) -- Bevy's `Val` holds a single
   unit, so only same-unit expressions can fold; the error explains this.
-- Non-color theme tokens (`--spacing-*`, `--font-*`, `--radius-*`) --
-  `tailwind.theme.css` feeds colors only for now.
+- Named spacing steps (`--spacing-big` enabling `p-big`) -- `--spacing`
+  rescales the numeric scale only. `--font-*` (families are assets),
+  `--shadow-*`, and `--text-*--line-height` sub-tokens are not read either.
 
 ## Compatibility
 
