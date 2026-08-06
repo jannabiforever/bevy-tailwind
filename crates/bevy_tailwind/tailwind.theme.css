@@ -1,0 +1,13 @@
+/* The compile-time theme for this crate's own tests and doctests — and the
+   shape of the file any crate using bevy_tailwind can put next to its
+   Cargo.toml. It is ordinary CSS: selectors and at-rules are ignored, only
+   `--name: value` declarations count, and the `--color-*` ones become
+   utility colors (`--color-primary` → `bg-primary`, `text-primary/50`, …). */
+@theme {
+  --color-primary: #38bdf8;
+  --color-surface: oklch(0.6231 0.188 259.81); /* ≈ #3b82f6 */
+  --color-brand-500: hsl(217deg 91% 60%);      /* ≈ #3b82f6 too */
+  --color-danger: rgb(239 68 68 / 0.9);
+  --color-accent: var(--color-primary);        /* var() chains resolve in-file */
+  --color-link: var(--color-sky-500);          /* …or into the built-in palette */
+}

@@ -21,7 +21,7 @@ fn setup(mut commands: Commands) {
 ```
 
 The `tailwind!` macro parses the class string **at compile time** and expands to a
-plain Bevy component bundle — no runtime parsing and no stylesheet assets. The
+plain Bevy component bundle -- no runtime parsing and no stylesheet assets. The
 example above expands to ordinary `Node`, `BackgroundColor`, `BorderColor`,
 `TextFont`, `TextLayout`, and `TextColor` values, exactly as if you had written
 them out by hand. State variants (`hover:`, `active:`, `focus:`,
@@ -41,7 +41,7 @@ error: unknown Tailwind class `flex-box`; did you mean `flex-row`?
 
 ## Installation
 
-Not yet on crates.io — use a git dependency:
+Not yet on crates.io -- use a git dependency:
 
 ```toml
 [dependencies]
@@ -51,7 +51,7 @@ bevy_tailwind = { git = "https://github.com/jannabiforever/bevy-tailwind" }
 
 `bevy_tailwind` is the only crate you depend on. The repository is a workspace,
 and the `bevy_tailwind_macros` crate next to it holds the proc-macro
-implementation — it is pulled in automatically and is not meant to be used
+implementation -- it is pulled in automatically and is not meant to be used
 directly.
 
 ## What the macro emits
@@ -63,22 +63,22 @@ component, or `()` for an empty string):
 |---|-----------|--------|
 | 1 | `Node` | layout: display, flex, grid, sizing, spacing, position, overflow, border widths, radius |
 | 2 | `BackgroundColor` | `bg-*` |
-| 3 | `BorderColor` | `border-{color}`, per-side `border-t-{color}` … |
+| 3 | `BorderColor` | `border-{color}`, per-side `border-t-{color}` ... |
 | 4 | `ZIndex` | `z-*` |
 | 5 | `TextFont` | `text-{size}`, `font-{weight}`, `italic` |
-| 6 | `TextLayout` | `text-left`, `text-center`, … |
+| 6 | `TextLayout` | `text-left`, `text-center`, ... |
 | 7 | `TextColor` | `text-{color}` |
 | 8 | `Visibility` | `visible`, `invisible` |
 | 9 | `BoxShadow` | `shadow-*` |
 | 10 | `TextShadow` | `text-shadow-*` |
 | 11 | `Outline` | `outline-*` |
-| 12 | `TwStyle` | `hover:*`, `active:*`, `focus*:*`, `transition-*`, `animate-*` — the baked state-variant tables, transition timing and keyframe loop |
+| 12 | `TwStyle` | `hover:*`, `active:*`, `focus*:*`, `transition-*`, `animate-*` -- the baked state-variant tables, transition timing and keyframe loop |
 
-The order is a stable part of the API — components added in future releases are
-**appended**, never inserted — so destructuring the tuple by position keeps
+The order is a stable part of the API -- components added in future releases are
+**appended**, never inserted -- so destructuring the tuple by position keeps
 working.
 
-Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left by
+Classes merge **last-one-wins, per property, per side** -- `p-4 pl-2` pads left by
 8px and the rest by 16px; `border-2 border-t-4` thickens only the top edge.
 
 ## Supported utilities
@@ -122,7 +122,7 @@ Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left
 | Utility | Maps to |
 |---------|---------|
 | `p-4` `px-2` `py-2` `pt-` `pr-` `pb-` `pl-` | padding |
-| `m-4` `mx-auto` `-mt-2` … | margin (auto + negatives supported) |
+| `m-4` `mx-auto` `-mt-2` ... | margin (auto + negatives supported) |
 | `w-*` `h-*` `size-*` | width / height |
 | `min-w-*` `min-h-*` `max-w-*` `max-h-*` | min/max sizing |
 
@@ -130,16 +130,16 @@ Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left
 
 | Utility | Maps to |
 |---------|---------|
-| `border` `border-2` `border-x-4` `border-t` … | border widths (literal pixels, like Tailwind) |
-| `border-red-500` `border-t-red-500` … | `BorderColor`, per side |
-| `rounded` `rounded-lg` `rounded-full` `rounded-tl-none` `rounded-[3px]` … | `Node::border_radius` |
+| `border` `border-2` `border-x-4` `border-t` ... | border widths (literal pixels, like Tailwind) |
+| `border-red-500` `border-t-red-500` ... | `BorderColor`, per side |
+| `rounded` `rounded-lg` `rounded-full` `rounded-tl-none` `rounded-[3px]` ... | `Node::border_radius` |
 
 ### Typography & color
 
 | Utility | Maps to |
 |---------|---------|
-| `text-xs` … `text-9xl`, `text-[18px]`, `text-[1.5rem]` | `TextFont::font_size` |
-| `font-thin` … `font-black` | `TextFont::weight` (variable fonts) |
+| `text-xs` ... `text-9xl`, `text-[18px]`, `text-[1.5rem]` | `TextFont::font_size` |
+| `font-thin` ... `font-black` | `TextFont::weight` (variable fonts) |
 | `italic` `not-italic` | `TextFont::style` |
 | `text-left` `text-center` `text-right` `text-justify` `text-start` `text-end` | `TextLayout::justify` |
 | `text-white` `text-amber-300/80` | `TextColor` |
@@ -149,9 +149,9 @@ Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left
 
 | Utility | Maps to |
 |---------|---------|
-| `shadow-2xs` `shadow-xs` `shadow-sm` `shadow-md` `shadow-lg` `shadow-xl` `shadow-2xl` | `BoxShadow` — the Tailwind v4 scale, layer for layer |
+| `shadow-2xs` `shadow-xs` `shadow-sm` `shadow-md` `shadow-lg` `shadow-xl` `shadow-2xl` | `BoxShadow` -- the Tailwind v4 scale, layer for layer |
 | `shadow` | the same as `shadow-sm` (it is a deprecated v4 alias) |
-| `shadow-none` | an empty `BoxShadow` — a real value that draws nothing |
+| `shadow-none` | an empty `BoxShadow` -- a real value that draws nothing |
 | `shadow-red-500` `shadow-black/25` `shadow-[#22ccff]` | recolors the layers |
 | `shadow-lg/25` | overrides every layer's alpha |
 | `text-shadow-2xs` `text-shadow-xs` `text-shadow-sm` `text-shadow-md` `text-shadow-lg` | `TextShadow` |
@@ -160,12 +160,12 @@ Classes merge **last-one-wins, per property, per side** — `p-4 pl-2` pads left
 Size and color are **independent slots**, exactly like Tailwind's own
 `--tw-shadow` / `--tw-shadow-color`, so `shadow-lg shadow-red-500` and
 `shadow-red-500 shadow-lg` mean the same thing. Alpha resolves in the order
-color modifier (`shadow-red-500/40`) → size modifier (`shadow-lg/25`) → the
-scale's own alpha. As upstream, **a color with no size emits nothing** — a
+color modifier (`shadow-red-500/40`) -> size modifier (`shadow-lg/25`) -> the
+scale's own alpha. As upstream, **a color with no size emits nothing** -- a
 lone `shadow-red-500` produces no `box-shadow` declaration in CSS either.
 
 Bevy renders shadows only with the **`bevy_ui_render`** feature. It is part of
-bevy's defaults (`ui` → `ui_bevy_render` → `bevy_ui_render`), so a plain
+bevy's defaults (`ui` -> `ui_bevy_render` -> `bevy_ui_render`), so a plain
 `bevy = "0.19"` needs nothing; on `default-features = false` the components
 still compile and simply draw nothing.
 
@@ -174,7 +174,7 @@ Two fidelity caveats, both inherent to Bevy 0.19 rather than to this crate:
 - **Spread is proportional, not uniform.** Bevy widens a shadow by the spread
   and then scales its height by the same *ratio*, where CSS adds the spread to
   each side. The two agree exactly on square nodes and diverge as a node gets
-  wider — with Tailwind's small negative spreads the difference is a few
+  wider -- with Tailwind's small negative spreads the difference is a few
   pixels, smeared under the blur.
 - **`text-shadow-sm`/`-md`/`-lg` are lossy.** `TextShadow` is one unblurred
   layer, so Tailwind's three blurred layers are collapsed into the
@@ -185,14 +185,14 @@ Two fidelity caveats, both inherent to Bevy 0.19 rather than to this crate:
 
 Rejected at compile time, with the reason: `shadow-inner` and `inset-shadow-*`
 (`ShadowStyle` has no inset flag), `drop-shadow-*` (Bevy UI has no filter
-pipeline), `ring-*` and `inset-ring-*` (CSS builds rings out of box shadows —
+pipeline), `ring-*` and `inset-ring-*` (CSS builds rings out of box shadows --
 use `outline-*` below), `shadow-current` / `shadow-inherit`.
 
 ### Outlines
 
 | Utility | Maps to |
 |---------|---------|
-| `outline` `outline-0` `outline-2` `outline-[3px]` | `Outline::width` — literal pixels, like border widths |
+| `outline` `outline-0` `outline-2` `outline-[3px]` | `Outline::width` -- literal pixels, like border widths |
 | `outline-sky-500` `outline-white/50` `outline-[#22ccff]` | `Outline::color` |
 | `outline-offset-2` `-outline-offset-2` `outline-offset-[0.5rem]` | `Outline::offset` (negative offsets tuck the ring inside the edge) |
 | `outline-none` | a zero-width transparent outline |
@@ -201,13 +201,13 @@ use `outline-*` below), `shadow-current` / `shadow-inherit`.
 Width, offset and color are three independent slots, so naming any one of them
 emits the component with the other two at `Outline`'s own defaults: 1px wide,
 no offset, white. Outlines do not take up space in the layout, and `Node` does
-not imply one — an `outline-*` class is the only thing that adds it.
+not imply one -- an `outline-*` class is the only thing that adds it.
 
 Neither `outline-none` nor `outline-hidden` removes the component: Bevy's
 `Outline` documentation asks callers to hide an outline by setting its color,
 because inserting and removing the component moves the entity between
 archetype tables. `outline-{solid,dashed,dotted,double}` are rejected at
-compile time — Bevy's `Outline` has no style field, so every outline is solid.
+compile time -- Bevy's `Outline` has no style field, so every outline is solid.
 
 ### State variants
 
@@ -216,10 +216,10 @@ compile time — Bevy's `Outline` has no style field, so every outline is solid.
 | `hover:` | the pointer is over the node (`Interaction::Hovered`) |
 | `active:` | the node is being pressed (`Interaction::Pressed`) |
 | `focus:` | the node holds input focus (`InputFocus == entity`) |
-| `focus-visible:` | that **and** `InputFocusVisible` — keyboard focus, not a mouse click |
+| `focus-visible:` | that **and** `InputFocusVisible` -- keyboard focus, not a mouse click |
 | `focus-within:` | the node *or* one of its descendants holds input focus |
 
-The focus three need wiring you have to add yourself — see
+The focus three need wiring you have to add yourself -- see
 [Making focus work](#making-focus-work), and read it before concluding they are
 broken.
 
@@ -245,14 +245,14 @@ A class string that uses a variant emits one extra component, `TwStyle`, holding
 `&'static` tables of what each state sets. `TailwindPlugin` cascades those into
 the real components in `PostUpdate`. The data lives in `.rodata`, the driver
 components (`Interaction`, `TwState`) arrive through `#[require]`, and the apply
-system is gated on `Changed` — so idle entities cost nothing and entities with no
+system is gated on `Changed` -- so idle entities cost nothing and entities with no
 variant class are never queried at all.
 
 **Add `TailwindPlugin`, or nothing happens.** Without it a variant class still
 compiles and still spawns its base style; the variants simply never fire.
 
 The `hover:`/`active:` driver is `bevy_ui::Interaction`, which `bevy_ui`
-registers unconditionally — no `bevy_picking`, no `bevy_ui_widgets`, no extra
+registers unconditionally -- no `bevy_picking`, no `bevy_ui_widgets`, no extra
 Cargo features. It does need a camera rendering to a `Window`; headless apps and
 render-to-texture UI get no pointer state.
 
@@ -265,9 +265,9 @@ two resources. It is the only feature-gated code in the crate; see
 | Utility | Slot |
 |---------|------|
 | `hover:bg-*` | `BackgroundColor` |
-| `hover:border-{color}`, `hover:border-t-{color}`, … | `BorderColor`, per side |
-| `hover:border-2`, `hover:border-t-4`, … | `Node::border`, per side |
-| `hover:rounded-lg`, `hover:rounded-tl-[3px]`, … | `Node::border_radius`, per corner |
+| `hover:border-{color}`, `hover:border-t-{color}`, ... | `BorderColor`, per side |
+| `hover:border-2`, `hover:border-t-4`, ... | `Node::border`, per side |
+| `hover:rounded-lg`, `hover:rounded-tl-[3px]`, ... | `Node::border_radius`, per corner |
 | `hover:text-{color}` | `TextColor` |
 | `hover:z-50` | `ZIndex` |
 | `hover:outline-2` `hover:outline-offset-2` `hover:outline-sky-500` | `Outline` |
@@ -287,7 +287,7 @@ are rejected the same way.
 
 One wrinkle worth knowing: the cascade **writes** components, it never inserts
 them, so a variant can only move a component the entity already has. That is
-free for everything except `Outline` — `Node` requires `BackgroundColor`,
+free for everything except `Outline` -- `Node` requires `BackgroundColor`,
 `BorderColor` and `ZIndex`, the border widths and radii are `Node` fields, and
 `Text` requires `TextColor`, but nothing in Bevy requires `Outline`. So when
 your variants name an outline and your base classes do not, the macro adds an
@@ -297,12 +297,12 @@ that, `focus-visible:outline-2` would compile and then paint nothing.
 #### Making focus work
 
 **Nothing in Bevy 0.19 focuses a UI node on its own.** `hover:` and `active:`
-work as soon as you add `TailwindPlugin`. `focus:` does not — write
+work as soon as you add `TailwindPlugin`. `focus:` does not -- write
 `tailwind!("focus:bg-sky-900")`, add nothing else, and you will see absolutely
 nothing happen, with no error. This is Bevy's shape, not this crate's, and there
 are three tiers of wiring:
 
-**Tier 1 — `AutoFocus`, zero config.** It is a component hook, so it fires at
+**Tier 1 -- `AutoFocus`, zero config.** It is a component hook, so it fires at
 spawn regardless of plugins and needs no `TabIndex`. Good for a dialog's first
 field, and the fastest way to see `focus:` actually work:
 
@@ -312,7 +312,7 @@ use bevy::input_focus::AutoFocus;
 commands.spawn((tailwind!("bg-slate-800 focus:bg-sky-900"), AutoFocus));
 ```
 
-**Tier 2 — real keyboard and click focus.** Three things, all required:
+**Tier 2 -- real keyboard and click focus.** Three things, all required:
 
 ```rust
 use bevy::input_focus::tab_navigation::{TabGroup, TabIndex, TabNavigationPlugin};
@@ -347,7 +347,7 @@ accessibility declaration carrying a tab-order number, not a style; putting one
 on every node with a `focus:` class would make every styled `div` tabbable and
 quietly wreck the tab order of the whole app.
 
-**Tier 3 — drive it yourself.** `InputFocus` is a plain resource:
+**Tier 3 -- drive it yourself.** `InputFocus` is a plain resource:
 
 ```rust
 fn focus_the_thing(entity: Entity, mut focus: ResMut<InputFocus>) {
@@ -368,8 +368,8 @@ fn focus_the_thing(entity: Entity, mut focus: ResMut<InputFocus>) {
 | Gamepad / directional nav | moves | **never touched** | `DirectionalNavigationPlugin` |
 | App startup | the primary window | `false` | `InputFocusPlugin` |
 
-So a click gives you `focus:` without a ring — which is the whole point of
-`:focus-visible` in CSS — and **gamepad navigation gives you `focus:` but never
+So a click gives you `focus:` without a ring -- which is the whole point of
+`:focus-visible` in CSS -- and **gamepad navigation gives you `focus:` but never
 `focus-visible:`**. If you are building a console-style UI, set
 `InputFocusVisible(true)` once at startup, which is what Bevy's own
 documentation for the resource recommends.
@@ -389,9 +389,9 @@ bevy_tailwind = { version = "0.2", default-features = false }
 ```
 
 If you use `bevy`'s default features you already have `bevy_input_focus`, via
-`ui` → `ui_api`. Only `default-features = false` users need to check: `bevy_ui`
+`ui` -> `ui_api`. Only `default-features = false` users need to check: `bevy_ui`
 alone does **not** imply it, even though the `bevy_ui` crate depends on the
-`bevy_input_focus` crate — the `bevy` facade only re-exports `bevy::input_focus`
+`bevy_input_focus` crate -- the `bevy` facade only re-exports `bevy::input_focus`
 behind the feature.
 
 ##### Focus caveats
@@ -400,7 +400,7 @@ behind the feature.
   holding one `Option<Entity>`, not a per-entity marker.
 - **Focus starts on the window.** `set_initial_focus` parks it on the primary
   window at `PostStartup`, so `InputFocus::get()` is `Some(window)` rather than
-  `None`. Harmless — the window carries no style — but confusing when debugging.
+  `None`. Harmless -- the window carries no style -- but confusing when debugging.
 - **A despawned focused entity leaves a dangling id** until the next input event
   clears it. The mirror handles it; a `dbg!` on `InputFocus` will not look like
   it.
@@ -411,7 +411,7 @@ behind the feature.
 
 ##### Testing focus headlessly
 
-Same shape as the `Interaction` recipe below — insert the two resources and move
+Same shape as the `Interaction` recipe below -- insert the two resources and move
 focus by hand, with `sync_focus` added to the schedule:
 
 ```rust
@@ -436,7 +436,7 @@ This is the one contract worth internalising. While `TwStyle` is present, the
 slots your classes name belong to `bevy_tailwind`: a write of your own into one
 of them survives until the next state change and is then overwritten by the
 cascade. Slots no class names are never touched, so drive game-logic colors from
-an entity — or a component — that carries no variant for them.
+an entity -- or a component -- that carries no variant for them.
 
 That is inherent to any revert scheme, not an implementation shortcut: reverting
 means writing the base value back, and the base value is what the class string
@@ -449,7 +449,7 @@ said.
   feeds touch positions through the same cursor path, so a tap reads as hover
   *and* press.
 - **Overlapping siblings both hover.** `Node` requires `FocusPolicy::Pass`, and
-  Bevy's hit walk only stops at `FocusPolicy::Block` — so every node under the
+  Bevy's hit walk only stops at `FocusPolicy::Block` -- so every node under the
   cursor hovers. For *nesting* that matches CSS; for two absolutely positioned
   overlapping siblings it does not. Note the flip side: `bevy_ui::widget::Button`
   requires `FocusPolicy::Block`, so `hover:` on a `Button`'s **ancestor**
@@ -459,12 +459,12 @@ said.
   pressed node keeps both. Right-click never presses.
 - **`hover:text-*` does not inherit.** Bevy has no `TextColor` propagation, so a
   hovered container does not tint its child text. Put `hover:text-white` on the
-  `Text` entity itself — it is a UI node with its own `Interaction`.
+  `Text` entity itself -- it is a UI node with its own `Interaction`.
 - **Priority is Tailwind's own variant registration order**, lowest first:
   `focus-within: < hover: < focus: < focus-visible: < active:`. So `focus:`
   outranks `hover:` on a slot they both name, and `active:` outranks everything.
   Two variants live at once on *different* slots both apply, and switching one
-  off reverts only the slots it named — a keyboard-focused button that is also
+  off reverts only the slots it named -- a keyboard-focused button that is also
   hovered keeps its focus ring *and* takes the hover tint.
 - **`focus-visible:` layers on `focus:`, it does not replace it.** It is a
   strict subset (focused *and* the flag), matching CSS, so
@@ -474,7 +474,7 @@ said.
 #### Testing variants
 
 `Interaction` is written by `bevy_ui` from real pointer input, which a headless
-test does not have. Drive it by hand instead — that is exactly how this crate's
+test does not have. Drive it by hand instead -- that is exactly how this crate's
 own tests work:
 
 ```rust
@@ -507,16 +507,16 @@ spawn above is all the setup there is.
 
 | Utility | Means |
 |---------|-------|
-| `transition-colors` | background, border, text and outline **colors** travel — the v1 property list |
+| `transition-colors` | background, border, text and outline **colors** travel -- the v1 property list |
 | `transition` | colors, opacity, shadows and transforms; of those, only colors have slots today |
 | `transition-all` | the above **plus** border widths, corner radii and outline metrics |
 | `transition-opacity` `transition-shadow` | parse and cover nothing yet (no opacity concept in Bevy; shadow stacks own a `Vec`) |
-| `transition-none` | emits no transition at all — every change is a write |
+| `transition-none` | emits no transition at all -- every change is a write |
 | `duration-200` `duration-[0.25s]` `duration-initial` | how long the travel takes; bare values are milliseconds |
 | `delay-75` `delay-[80ms]` | how long the old value is held first |
 | `ease-linear` `ease-in` `ease-out` `ease-in-out` `ease-initial` | Tailwind's curves, exactly |
 | `ease-[cubic-bezier(0.68,-0.55,0.27,1.55)]` | any CSS cubic-bezier |
-| `ease-[bevy:BackOut]` | *extension* — any fieldless `bevy::math::curve::EaseFunction` variant |
+| `ease-[bevy:BackOut]` | *extension* -- any fieldless `bevy::math::curve::EaseFunction` variant |
 
 ```rust
 use bevy_tailwind::tailwind;
@@ -530,7 +530,7 @@ let _ = tailwind!(
 Naming any one of the four sets all four: the unnamed ones come from Tailwind's
 defaults, 150ms and `ease-in-out`. Naming *only* the timing is a compile error,
 because `duration-200` with no `transition-*` sets a duration on a property list
-of `none` — legal upstream, and completely inert. Add `transition-colors`, or
+of `none` -- legal upstream, and completely inert. Add `transition-colors`, or
 `transition-none` if you meant it.
 
 There is no fixed duration scale: Tailwind v4 takes any positive integer of
@@ -539,8 +539,8 @@ milliseconds, and the numbers its editor plugin suggests are only suggestions.
 The curves are **exact**, not approximated. Bevy ships 39 easing functions and
 none of them is a cubic-bezier; the closest one to Tailwind's default
 `ease-in-out` is off by 0.28 of the value range, which reads as a different
-animation. So the macro precomputes the bezier's polynomial coefficients — a
-`CubicSegment`'s `coeff` field is public — and the expansion is a constant. A
+animation. So the macro precomputes the bezier's polynomial coefficients -- a
+`CubicSegment`'s `coeff` field is public -- and the expansion is a constant. A
 test checks those coefficients against Bevy's own `new_bezier_easing`, bit for
 bit.
 
@@ -556,13 +556,13 @@ interpolation would re-sort the UI every frame for no visible gain.
 
 `transition-transform` is a compile error rather than a silent no-op: it needs
 `scale-*` / `rotate-*` / `translate-*` utilities, which this crate does not have
-yet. `transition-discrete` and `transition-normal` are rejected too — CSS's
+yet. `transition-discrete` and `transition-normal` are rejected too -- CSS's
 `transition-behavior` is about interpolating discrete properties, which has no
 Bevy equivalent.
 
 Prefer `transition-colors` to `transition-all`. Colors live in paint components
 that layout never reads, so a color tween costs one guarded write per frame.
-`transition-all` reaches border widths and corner radii, which live in `Node` —
+`transition-all` reaches border widths and corner radii, which live in `Node` --
 and Bevy re-uploads a changed `Node` to Taffy, so a 300ms width tween re-runs
 layout for that subtree on every one of its ~18 frames.
 
@@ -571,7 +571,7 @@ layout for that subtree on every one of its ~18 frames.
 - **Lengths in different units snap.** `Val` interpolates within one unit only,
   so `rounded-lg hover:rounded-[50%]` jumps on the first frame instead of
   travelling. That is Bevy's `TryStableInterpolate` contract, and its own
-  documentation names snapping as the intended response — a `Px`-to-`Percent`
+  documentation names snapping as the intended response -- a `Px`-to-`Percent`
   midpoint does not exist without a layout pass.
 - **Fading in from nothing keeps its hue.** Every paint slot reverts to
   transparent, so `hover:bg-red-500` with no background of its own starts from
@@ -583,7 +583,7 @@ layout for that subtree on every one of its ~18 frames.
   CSS, and without it every styled node would fade in from Bevy's component
   defaults.
 - **Reversing restarts the clock.** Leaving a hover 10% into a 200ms transition
-  takes another 200ms to travel that 10% back — it starts from the color on
+  takes another 200ms to travel that 10% back -- it starts from the color on
   screen, so there is no jump, but CSS's shortened reverse is not implemented.
 - **Ownership now lasts the length of the transition.** A travelling slot is
   written every frame, so a write of your own into it is overwritten for the
@@ -594,7 +594,7 @@ layout for that subtree on every one of its ~18 frames.
 Transitions are per-entity, so `hover:transition-colors` is a compile error:
 `transition-*`, `duration-*`, `delay-*` and `ease-*` go in the base classes.
 
-Testing one headlessly needs a `Time` to advance — `world.init_resource::<Time>()`
+Testing one headlessly needs a `Time` to advance -- `world.init_resource::<Time>()`
 then `time.advance_by(..)` between `schedule.run(..)` calls, with
 `drive_transitions` chained after `apply_tw_style`. `tests/transitions.rs` is
 written that way throughout.
@@ -603,7 +603,7 @@ written that way throughout.
 
 | Utility | Means |
 |---------|-------|
-| `animate-spin` | one clockwise turn a second, linear — `UiTransform::rotation` |
+| `animate-spin` | one clockwise turn a second, linear -- `UiTransform::rotation` |
 | `animate-ping` | scale to 2× while fading out over three quarters of a second, then hold |
 | `animate-pulse` | fade to half opacity and back, over two seconds |
 | `animate-bounce` | hop up by a quarter of the node's own height and fall back, once a second |
@@ -619,12 +619,12 @@ let _ = tailwind!("size-3 rounded-full bg-sky-400 animate-ping");
 An animation needs no variant and nothing to react to: it runs on its own clock
 from the moment the entity appears. Each one starts *when its entity does*
 rather than at a shared epoch, so two spinners spawned a frame apart are a frame
-out of step — as in CSS, and because the alternative looks mechanical.
+out of step -- as in CSS, and because the alternative looks mechanical.
 
 Everything rides in the `TwStyle` that variants already emit, so animations add
 no component to the tuple either. The phase offset and the opacity reference
-arrive through `#[require]`, and `UiTransform` — which the spin, ping and bounce
-keyframes write — comes from `Node`, which already requires it.
+arrive through `#[require]`, and `UiTransform` -- which the spin, ping and bounce
+keyframes write -- comes from `Node`, which already requires it.
 
 The periods, curves and keyframes are upstream's, down to the detail that
 `animate-bounce` uses a *different* curve each way (`cubic-bezier(0.8,0,1,1)`
@@ -638,12 +638,12 @@ before it restarts.
 **Bevy 0.19 has no opacity concept.** There is no `Opacity` component and
 nothing on `Node`; the word does not appear in `bevy_ui`'s source. So
 `animate-pulse` and `animate-ping` fade the **alpha of each paint component on
-the entity** — `BackgroundColor`, each `BorderColor` side, `TextColor` and
+the entity** -- `BackgroundColor`, each `BorderColor` side, `TextColor` and
 `Outline::color`.
 
 That is not the same thing as CSS `opacity`, and the difference is visible:
 CSS composites the whole subtree, so a faded parent fades its children too. Here
-it does not — a pulsing container leaves its text at full strength. Put the
+it does not -- a pulsing container leaves its text at full strength. Put the
 animation on the leaves you actually want to fade. `BoxShadow` is left out
 entirely: its layer stack owns a `Vec`, so fading it would allocate every frame.
 
@@ -662,7 +662,7 @@ drifting.
   `hover:animate-spin` is a compile error; `animate-*` goes in the base classes,
   like `transition-*`.
 - **`animate-bounce` writes percentages, always.** `translateY` resolves against
-  the node's own height, exactly as in CSS — and the `transform: none` keyframe
+  the node's own height, exactly as in CSS -- and the `transform: none` keyframe
   is emitted as `Val::Percent(0)`, never `Val::ZERO`, because that is `Px(0)`
   and a single px frame would make every later transition on the slot snap.
 - **Replacing a `TwStyle` wholesale does not restart the clock.** The phase is
@@ -673,7 +673,7 @@ drifting.
   has nowhere to put a keyframe DSL.
 
 Testing one headlessly needs the same hand-advanced `Time` as a transition, plus
-`world.add_observer(on_add_animate)` — that is what the plugin registers to
+`world.add_observer(on_add_animate)` -- that is what the plugin registers to
 start an entity's clock. `tests/animations.rs` is written that way throughout.
 
 ## Runtime requirements
@@ -685,16 +685,16 @@ list of what the parts that *do* need something need:
 |---------|----------------|------------------|-----------------|--------------|
 | Layout, colors, text, borders, radius, outlines | none | no | to *see* it | none |
 | `shadow-*` / `text-shadow-*` | bevy's `bevy_ui_render` (on by default) | no | to *see* it | none |
-| `hover:` / `active:` | none | **yes** | **yes** — `ui_focus_system` reads the primary window's cursor | none |
-| `focus:` / `focus-within:` | `bevy_tailwind/focus` (on by default) → bevy's `bevy_input_focus` | **yes** | to *see* it | something must focus the node: `AutoFocus`, or `TabNavigationPlugin` + `TabGroup` + `TabIndex`, or your own `InputFocus::set` |
-| `focus-visible:` | as above | **yes** | to *see* it | as above, **and** `InputFocusVisible` must be true — only `TabNavigationPlugin`'s keyboard handler ever sets it |
+| `hover:` / `active:` | none | **yes** | **yes** -- `ui_focus_system` reads the primary window's cursor | none |
+| `focus:` / `focus-within:` | `bevy_tailwind/focus` (on by default) -> bevy's `bevy_input_focus` | **yes** | to *see* it | something must focus the node: `AutoFocus`, or `TabNavigationPlugin` + `TabGroup` + `TabIndex`, or your own `InputFocus::set` |
+| `focus-visible:` | as above | **yes** | to *see* it | as above, **and** `InputFocusVisible` must be true -- only `TabNavigationPlugin`'s keyboard handler ever sets it |
 | click-to-focus | as above, **plus** bevy's `bevy_picking` | **yes** | **yes** | as above |
 | `transition-*` | none | **yes** | to *see* it | `TimePlugin` (in both `MinimalPlugins` and `DefaultPlugins`) |
 | `animate-*` | none | **yes** | to *see* it | `TimePlugin`, as above |
 
 Two notes that the table cannot hold:
 
-- **Without `TailwindPlugin`, none of the runtime features fail — they simply
+- **Without `TailwindPlugin`, none of the runtime features fail -- they simply
   never fire.** The base style still spawns, and a `hover:` class is inert. That
   is deliberate: a class string has to compile and spawn the same way whether or
   not the app that hosts it has a runtime.
@@ -705,7 +705,7 @@ Two notes that the table cannot hold:
 ## Scenes (`bsn!`)
 
 Bevy 0.19's `bsn!` composes `Scene`s, and no Bevy component is one, so a bundle
-cannot be written into a scene as it stands — `{tailwind!("flex")}` fails with
+cannot be written into a scene as it stands -- `{tailwind!("flex")}` fails with
 ``the trait bound `Node: Scene` is not satisfied``. The `bsn` Cargo feature adds
 `tw`, the adapter:
 
@@ -734,7 +734,7 @@ Nothing else changes: the macro's output is identical either way.
 `tw` adds a *bundle template*, which Bevy inserts whole. Everything else in
 `bsn!` adds *patches*, which start from a component's `Default` and are applied
 **after** every bundle template. So on one entity, a `bsn!` patch of a component
-beats `tw`'s value of that same component entirely — not field by field, and
+beats `tw`'s value of that same component entirely -- not field by field, and
 regardless of which came first in the block:
 
 ```rust
@@ -763,31 +763,83 @@ twelve it does emit are listed in [What the macro emits](#what-the-macro-emits).
 - **Arbitrary values**: `w-[32px]`, `h-[50%]`, `top-[3vh]`, `rounded-[3px]`,
   `text-[18px]`, `aspect-[21/9]`, `bg-[#ff8800]`. `rem` converts at 16px/rem for
   layout and stays `FontSize::Rem` for text.
+- **calc()** folds at compile time inside arbitrary values:
+  `w-[calc(100%/3)]`, `h-[calc(1rem+4px)]`, `-mt-[calc(2*4px)]`,
+  `top-[calc(100%_-_25%)]` -- underscores read as spaces, Tailwind's
+  convention. Nested `calc()` and parentheses work; `rem` folds in at
+  16px/rem. Only expressions that reduce to a single unit can fold --
+  `calc(100% - 2rem)` needs a unit mix Bevy's `Val` cannot represent -- so a
+  mixed-unit expression is a compile error that says exactly that, as are
+  division by zero and multiplying two lengths.
 - **Colors** use Bevy's built-in Tailwind palette
-  (`bevy::color::palettes::tailwind`) — all 22 families, shades 50–950 — plus
+  (`bevy::color::palettes::tailwind`) -- all 22 families, shades 50-950 -- plus
   `white`, `black`, `transparent`, and hex. Opacity modifiers: `bg-black/50`,
   `text-white/[0.35]`. Every color expands to a `Color::Srgba` value, so
   colors from different classes compare and blend consistently. In particular
-  `text-white` is `Color::Srgba(Srgba::WHITE)`, not `Color::WHITE` — the
+  `text-white` is `Color::Srgba(Srgba::WHITE)`, not `Color::WHITE` -- the
   latter is a `LinearRgba` constant, and `Color`'s `PartialEq` is per color
   space.
 
+## Theme colors
+
+Put a `tailwind.theme.css` next to your `Cargo.toml` and its `--color-*`
+custom properties become utility colors, resolved at compile time:
+
+```css
+@theme {
+  --color-primary: #38bdf8;
+  --color-surface: oklch(0.279 0.041 260.031);
+  --color-danger: rgb(239 68 68 / 0.9);
+  --color-accent: var(--color-primary);   /* var() chains resolve in-file  */
+  --color-link: var(--color-sky-500);     /* …or into the built-in palette */
+}
+```
+
+```rust
+let button = tailwind!("bg-primary hover:bg-accent text-white");
+```
+
+- The file is ordinary CSS: only `--name: value;` declarations are read, and
+  every selector and at-rule around them is ignored -- so a preset file (a
+  Tailwind v4 `@theme` block, a shadcn/tweakcn theme) drops in nearly
+  unchanged. `--color-*` tokens become utilities; everything else is inert
+  but reachable through `var()`.
+- Values may be hex, `rgb()`/`rgba()`, `hsl()`/`hsla()`, `oklch()` (each in
+  modern or legacy argument syntax), or a `var(--other)` reference. A
+  `var()` that dead-ends on a palette name (`var(--color-sky-500)`) resolves
+  to the built-in palette. Anything else -- `color-mix()`, `lab()` -- is a
+  compile error naming the token and the file.
+- Everything folds to a `Color::Srgba` constant at expansion; there is no
+  runtime lookup, and a token the file doesn't define stays a compile error
+  like any other unknown class. A baked alpha (`rgb(... / 0.9)`) composes with
+  opacity modifiers the way hex alphas do: `bg-danger/25` wins.
+- Theme tokens shadow the built-in palette (defining `--color-red-500`
+  overrides `RED_500`), the way a user `@theme` overrides Tailwind's
+  defaults.
+- Each `tailwind!` call that resolves a theme color ties itself to the file
+  with an `include_bytes!`, so editing the CSS rebuilds exactly the call
+  sites that depend on it -- and nothing else.
+
 ## Not supported (yet)
 
-- Variants on anything outside the paint-and-edge slot set above — see
+- Variants on anything outside the paint-and-edge slot set above -- see
   [State variants](#state-variants) for the list and the reason for each.
 - Stacked variants (`hover:focus:`), `group-*:` / `peer-*:`, arbitrary variants
   (`[&:hover]:`) and responsive breakpoints (`md:`).
 - Gradients.
-- Custom animations (`animate-[wiggle_1s_infinite]`) — the four built-in
+- Custom animations (`animate-[wiggle_1s_infinite]`) -- the four built-in
   keyframe loops only; see [Animations](#animations).
 - `transition-transform` (no transform utilities yet), `transition-discrete`,
-  and per-property transition lists — see [Transitions](#transitions).
-- `motion-safe:` / `motion-reduce:` — Bevy 0.19 exposes no reduced-motion
+  and per-property transition lists -- see [Transitions](#transitions).
+- `motion-safe:` / `motion-reduce:` -- Bevy 0.19 exposes no reduced-motion
   signal to read.
-- Arbitrary shadows (`shadow-[0_2px_4px_rgba(0,0,0,0.3)]`) — the scale only.
-- Font families (`font-sans`) — fonts are assets in Bevy.
-- `w-min`/`w-max`/`w-fit` — Bevy's `Val` has no content-based sizing.
+- Arbitrary shadows (`shadow-[0_2px_4px_rgba(0,0,0,0.3)]`) -- the scale only.
+- Font families (`font-sans`) -- fonts are assets in Bevy.
+- `w-min`/`w-max`/`w-fit` -- Bevy's `Val` has no content-based sizing.
+- Mixed-unit `calc()` (`calc(100% - 2rem)`) -- Bevy's `Val` holds a single
+  unit, so only same-unit expressions can fold; the error explains this.
+- Non-color theme tokens (`--spacing-*`, `--font-*`, `--radius-*`) --
+  `tailwind.theme.css` feeds colors only for now.
 
 ## Compatibility
 

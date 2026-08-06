@@ -2,7 +2,7 @@
 //! it: this crate emits Bevy component expressions, but cannot depend on Bevy
 //! (or on `bevy_tailwind`) to test them.
 //!
-//! Depend on `bevy_tailwind` instead — it re-exports [`tailwind!`] and carries
+//! Depend on `bevy_tailwind` instead -- it re-exports [`tailwind!`] and carries
 //! all of the user-facing documentation, the integration tests, and the
 //! doctests, so that what is tested is the path users actually write.
 //!
@@ -16,6 +16,7 @@ mod patch;
 mod shadow;
 mod slot;
 mod style;
+mod theme;
 mod transition;
 mod value;
 mod values;
@@ -64,6 +65,7 @@ pub fn tailwind(input: TokenStream) -> TokenStream {
 /// applied to a *fresh* accumulator, so that what it sets can be read back as
 /// a list of slots and checked for variant-ability on its own.
 fn expand(classes: &str) -> Result<proc_macro2::TokenStream, String> {
+    theme::reset_used();
     let mut base = style::Styles::default();
     let mut variants: [patch::VariantSets; VARIANT_COUNT] = Default::default();
 
@@ -90,7 +92,17 @@ fn expand(classes: &str) -> Result<proc_macro2::TokenStream, String> {
     patch::pad_variant_targets(&mut base, &variants);
     let mut components = base.into_components();
     components.extend(tw_style);
-    Ok(style::bundle_tokens(components))
+    let tokens = style::bundle_tokens(components);
+    // A class that read the theme ties its call site to the file: the
+    // `include_bytes!` makes cargo re-run this macro when the CSS changes,
+    // and only for the call sites that actually depend on it.
+    Ok(match theme::take_used() {
+        Some(path) => quote::quote!({
+            const _: &[u8] = ::core::include_bytes!(#path);
+            #tokens
+        }),
+        None => tokens,
+    })
 }
 
 #[cfg(test)]
@@ -126,7 +138,7 @@ mod tests {
             "hover:bg-red-500",
             "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } }",
         ),
-        // A `Val` slot and a non-promotable color in one variant — and the
+        // A `Val` slot and a non-promotable color in one variant -- and the
         // invisible `Outline` the variant drags in, because nothing in Bevy
         // requires that component and the cascade only ever writes. Note the
         // base *table* still pads through `Slot::default_value()`: the
@@ -161,14 +173,14 @@ mod tests {
             "bg-slate-800 hover:bg-slate-700 transition-colors",
             "(:: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: COLORS , duration : 0.15f32 , delay : 0f32 , easing : :: bevy_tailwind :: Easing :: EASE_IN_OUT , }) , animate : :: core :: option :: Option :: None , } })",
         ),
-        // All four slots named, and bare `transition`'s property list — which
+        // All four slots named, and bare `transition`'s property list -- which
         // covers everything paint-like and nothing that moves the layout.
         (
             "transition duration-200 delay-75 ease-out hover:bg-red-500",
             "{ const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: Slot :: Background . default_value ()) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: RED_500))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: Some (:: bevy_tailwind :: Transition { properties : :: bevy_tailwind :: PropMask :: DEFAULT , duration : 0.2f32 , delay : 0.075f32 , easing : :: bevy_tailwind :: Easing :: EASE_OUT , }) , animate : :: core :: option :: Option :: None , } }",
         ),
         // An arbitrary curve becomes a `const fn` call whose arguments are
-        // literals — the coefficients are computed inside it, at compile time,
+        // literals -- the coefficients are computed inside it, at compile time,
         // because `CubicSegment::new_bezier_easing` is not `const`. Note also
         // that `transition-all` is the only property list that reaches a corner
         // radius: it is the only one covering the layout group.
@@ -186,13 +198,13 @@ mod tests {
         ),
         // `transition-none` names an empty property list, so no `Transition` is
         // emitted at all and the timing class alongside it is inert rather than
-        // an error — the expansion is the plain hover one, byte for byte.
+        // an error -- the expansion is the plain hover one, byte for byte.
         (
             "bg-slate-800 hover:bg-slate-700 transition-none duration-200",
             "(:: bevy :: ui :: BackgroundColor (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800)) , { const BASE : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_800))) ,] ; const HOVER : & [:: bevy_tailwind :: Set] = & [(:: bevy_tailwind :: Slot :: Background , :: bevy_tailwind :: SlotValue :: Color (:: bevy :: color :: Color :: Srgba (:: bevy :: color :: palettes :: tailwind :: SLATE_700))) ,] ; :: bevy_tailwind :: TwStyle { base : BASE , variants : [:: core :: option :: Option :: None , :: core :: option :: Option :: Some (HOVER) , :: core :: option :: Option :: None , :: core :: option :: Option :: None , :: core :: option :: Option :: None] , transition : :: core :: option :: Option :: None , animate : :: core :: option :: Option :: None , } })",
         ),
         // `animate-spin` on its own: no variants, no transition, and still a
-        // `TwStyle` — an animation is the one thing in it that needs neither a
+        // `TwStyle` -- an animation is the one thing in it that needs neither a
         // state to react to nor a value to travel between.
         (
             "animate-spin",
@@ -345,7 +357,7 @@ mod tests {
     }
 
     /// `transition-none` is a named property list that happens to be empty, so
-    /// it emits no transition at all — down to the byte.
+    /// it emits no transition at all -- down to the byte.
     #[test]
     fn transition_none_expands_to_no_transition() {
         assert_eq!(
@@ -375,7 +387,7 @@ mod tests {
         }
     }
 
-    /// Neither is an animation — and for a stronger reason: it does not react
+    /// Neither is an animation -- and for a stronger reason: it does not react
     /// to a state at all, it runs on its own clock.
     #[test]
     fn a_variant_cannot_carry_an_animation() {
@@ -390,7 +402,7 @@ mod tests {
     }
 
     /// `animate-none` names an empty animation, so no `TwStyle` is emitted for
-    /// it at all — down to the byte.
+    /// it at all -- down to the byte.
     #[test]
     fn animate_none_expands_to_no_animation() {
         assert_eq!(
@@ -410,7 +422,7 @@ mod tests {
         );
     }
 
-    /// An animation needs no variant, no transition and no timing class — it
+    /// An animation needs no variant, no transition and no timing class -- it
     /// is the one thing in `TwStyle` that stands entirely on its own.
     #[test]
     fn an_animation_alone_emits_a_style() {
@@ -428,7 +440,7 @@ mod tests {
     }
 
     /// A misspelled utility behind a variant still gets the ordinary class
-    /// suggestion — the prefix is stripped before dispatch, not around it.
+    /// suggestion -- the prefix is stripped before dispatch, not around it.
     #[test]
     fn errors_from_inside_a_variant_still_suggest() {
         assert!(error("hover:flex-box").contains("did you mean `flex-row`?"));

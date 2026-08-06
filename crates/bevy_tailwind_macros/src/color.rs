@@ -32,6 +32,14 @@ pub enum ColorKind {
         b: u8,
         a: Option<u8>,
     },
+    /// A theme token from `tailwind.theme.css`, resolved to sRGB channels at
+    /// expansion time (`hsl()`/`oklch()` values land here as floats).
+    Custom {
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32,
+    },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -68,14 +76,26 @@ pub fn parse_alpha(modifier: &str) -> Option<f32> {
 }
 
 fn parse_base_color(base: &str) -> Option<ColorKind> {
+    if let Some(inner) = arbitrary(base) {
+        return parse_hex(inner);
+    }
+    // Theme tokens may shadow the built-in palette, the way a user `@theme`
+    // block overrides Tailwind's defaults.
+    if let Some(kind) = crate::theme::lookup(base) {
+        return Some(kind);
+    }
+    builtin_color(base)
+}
+
+/// The built-in utility colors -- the keywords and the bevy palette -- without
+/// consulting the theme. [`crate::theme`] resolves `var()` chains that dead-end
+/// outside the file through this, so the two cannot recurse into each other.
+pub fn builtin_color(base: &str) -> Option<ColorKind> {
     match base {
         "white" => return Some(ColorKind::White),
         "black" => return Some(ColorKind::Black),
         "transparent" => return Some(ColorKind::Transparent),
         _ => {}
-    }
-    if let Some(inner) = arbitrary(base) {
-        return parse_hex(inner);
     }
     let (family, shade) = base.rsplit_once('-')?;
     if FAMILIES.contains(&family) && SHADES.contains(&shade) {
@@ -88,7 +108,7 @@ fn parse_base_color(base: &str) -> Option<ColorKind> {
     None
 }
 
-fn parse_hex(s: &str) -> Option<ColorKind> {
+pub(crate) fn parse_hex(s: &str) -> Option<ColorKind> {
     let hex = s.strip_prefix('#')?;
     let digit = |i: usize| u8::from_str_radix(&hex[i..i + 1], 16).ok();
     let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
@@ -171,6 +191,12 @@ impl ColorValue {
             (ColorKind::Hex { r, g, b, a }, None) => {
                 let a = a.unwrap_or(u8::MAX);
                 quote!(::bevy::color::Color::srgba_u8(#r, #g, #b, #a))
+            }
+            // As with hex, an explicit `/N` modifier wins over the token's
+            // own alpha.
+            (ColorKind::Custom { r, g, b, a }, modifier) => {
+                let a = modifier.unwrap_or(*a);
+                quote!(::bevy::color::Color::srgba(#r, #g, #b, #a))
             }
         }
     }

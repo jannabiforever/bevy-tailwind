@@ -8,7 +8,8 @@ use crate::style::{NodeProp, Styles};
 use crate::transition::try_transition;
 use crate::value::{FontSize, Value};
 use crate::values::{
-    Length, LengthOpts, ScreenAxis, arbitrary, parse_css_length, parse_length, parse_number,
+    Length, LengthOpts, ScreenAxis, arbitrary, parse_calc, parse_css_length, parse_length,
+    parse_number,
 };
 
 use NodeProp::*;
@@ -749,7 +750,7 @@ fn outline_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> 
 
     match rest {
         // `outline-style: none`. Bevy has no outline style, so "no outline"
-        // is a zero-width transparent one — inert either way, since the
+        // is a zero-width transparent one -- inert either way, since the
         // layout pass clamps a resolved outline width at zero. It stays a
         // component on purpose: Bevy's own `Outline` documentation asks
         // callers to hide an outline by color rather than by removing it,
@@ -760,7 +761,7 @@ fn outline_value(s: &mut Styles, class: &str, rest: &str) -> Result<(), String> 
             s.outline_color = Some(transparent());
             return Ok(());
         }
-        // `outline: 2px solid transparent; outline-offset: 2px` — the
+        // `outline: 2px solid transparent; outline-offset: 2px` -- the
         // utility that keeps an outline in the layout while hiding it.
         "hidden" => {
             s.outline_width = Some(px(2.0));
@@ -957,7 +958,22 @@ fn apply_negative(s: &mut Styles, rest: &str, class: &str) -> Result<(), String>
 }
 
 fn invalid_value(class: &str, value: &str) -> String {
-    format!("invalid value `{value}` in class `{class}`")
+    let mut message = format!("invalid value `{value}` in class `{class}`");
+    // A calc() that failed to fold explains itself -- a bare "invalid value"
+    // reads as "calc is unsupported", which is the opposite of the truth.
+    if let Some(start) = value.find("calc(") {
+        let end = value.rfind(')').map_or(value.len(), |i| i + 1);
+        if let Err(why) = parse_calc(&value[start..end]) {
+            message.push_str(&format!(": {why}"));
+        }
+    }
+    // Same for a theme token whose declaration could not be resolved: the
+    // class is spelled right, the CSS file is what needs the attention.
+    let base = value.rsplit_once('/').map_or(value, |(base, _)| base);
+    if let Some(why) = crate::theme::error_for(base) {
+        message.push_str(&format!(": {why}"));
+    }
+    message
 }
 
 fn unknown_class(class: &str) -> String {
@@ -1061,7 +1077,7 @@ mod tests {
             );
         }
         // Bare `outline` is Tailwind's 1px width, which is also the width the
-        // other two pad with — so it is the same expansion as a lone offset
+        // other two pad with -- so it is the same expansion as a lone offset
         // of zero.
         assert_eq!(expand("outline"), expand("outline-offset-0"));
     }
